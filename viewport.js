@@ -12,7 +12,7 @@ class SurveyViewport {
     this.fit();
     new ResizeObserver(() => this.draw()).observe(canvas);
     window.screen.orientation?.addEventListener('change', () => {
-      if (this.alignPlanToPhone || this.mode === 'points') this.draw();
+      if (this.alignPlanToPhone || (this.mode === 'points' && this.pointPlan)) this.draw();
     });
     canvas.addEventListener('pointerdown', event => {
       if (this.topDown || event.button !== 0) return;
@@ -61,10 +61,8 @@ class SurveyViewport {
 
   fit() {
     this.zoom = 1;
-    this.azimuth = -0.65;
+    this.azimuth = this.mode === 'points' ? Math.PI / 4 : -0.65;
     this.elevation = 0.61;
-    const [x, y] = this.projection3d()([1, 0, 0]);
-    this.initialForwardAngle = Math.atan2(y, x);
     this.draw();
   }
 
@@ -241,14 +239,11 @@ class SurveyViewport {
   }
 
   pointProjection() {
-    const project = this.pointPlan ? ([x, y, z]) => [-y, -x, z] : this.projection3d();
-    const angle = this.screenAngle * Math.PI / 180 - (this.pointPlan ? 0 : Math.PI / 2 + this.initialForwardAngle);
+    if (!this.pointPlan) return this.projection3d();
+    const angle = this.screenAngle * Math.PI / 180;
     const cosine = Math.cos(angle);
     const sine = Math.sin(angle);
-    return (point) => {
-      const [x, y, depth] = project(point);
-      return [x * cosine - y * sine, x * sine + y * cosine, depth];
-    };
+    return ([x, y, z]) => [x * sine - y * cosine, -x * cosine - y * sine, z];
   }
 
   drawPointSurvey(width, height) {
