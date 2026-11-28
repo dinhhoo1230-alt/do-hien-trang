@@ -51,6 +51,7 @@ function validateProject(data) {
     }
     if (room.pointStation !== undefined && (!room.pointStation || !validPointCoordinate(room.pointStation.height) ||
         room.pointStation.height < 0 || typeof room.pointStation.simulated !== 'boolean' ||
+        (room.pointStation.manual !== undefined && typeof room.pointStation.manual !== 'boolean') ||
         (room.pointStation.aimAxis !== undefined && !['top', 'camera'].includes(room.pointStation.aimAxis)))) {
       throw new Error('Tệp chứa mốc đo 3D không hợp lệ.');
     }
@@ -575,14 +576,28 @@ const pointZero = $('point-zero');
 const pointDistance = $('point-distance');
 const pointAxis = $('point-axis');
 const pointSensor = new SurveyOrientation.Sensor(renderPointPanel, event => SurveyOrientation.readAim(event, pointAxis.value));
+const manualPointReference = { source: 'manual', forward: [1, 0] };
+const pointPresets = pointPanel.querySelectorAll('[data-angle-preset]');
 let pointViewBefore = '3d';
-let pointSimulation = false;
+let pointDirectionMode = 'sensor';
 let pendingPointZero = false;
 let pointReference;
 let heldPointRay;
 
+function readManualAngle(axis, limit) {
+  const magnitude = geometry.parseNumber($('point-manual-' + axis).value);
+  if (magnitude >= 0 && magnitude <= limit) return magnitude * Number($('point-manual-' + axis + '-side').value);
+  return NaN;
+}
+
 function pointAim() {
-  if (!pointSimulation) return pointSensor.sample?.axis === pointAxis.value ? pointSensor.sample : undefined;
+  if (pointDirectionMode === 'manual') {
+    const yaw = readManualAngle('yaw', 180);
+    const pitch = readManualAngle('pitch', 90);
+    const ray = Number.isFinite(yaw) && Number.isFinite(pitch) ? SurveyOrientation.direction(yaw, pitch) : undefined;
+    return { source: 'manual', yaw, pitch, ray };
+  }
+  if (pointDirectionMode === 'sensor') return pointSensor.sample?.axis === pointAxis.value ? pointSensor.sample : undefined;
   const pitch = Number($('point-pitch').value);
   return { source: 'simulation', pitch, ray: SurveyOrientation.direction(Number($('point-yaw').value), pitch) };
 }
@@ -613,16 +628,22 @@ function pointOrigin(points) {
 function renderPointPanel() {
   if (pointPanel.hidden) return;
   const { points = [], pointStation: station, pointPathStart } = room();
+  const manual = pointDirectionMode === 'manual';
+  const simulation = pointDirectionMode === 'simulation';
   const aim = pointAim();
   if (!heldPointRay && pointReference && aim?.ray && pointReference.source !== aim.source) resetPointAim();
-  const stable = pointSimulation || pointSensor.stable;
+  const stable = simulation || pointSensor.stable;
   const pitch = aim?.pitch;
   const origin = pointOrigin(points);
-  if (pendingPointZero && (!origin || (!pointSensor.waiting && !aim?.ray))) pendingPointZero = false;
-  if (pendingPointZero && aim?.ray && stable && !document.hidden && Math.abs(pitch) <= 15) {
-    const [x, y] = aim.ray;
-    const horizontal = Math.hypot(x, y);
-    pointReference = { source: aim.source, forward: [x / horizontal, y / horizontal] };
+  if (pendingPointZero && (!origin || (!manual && !pointSensor.waiting && !aim?.ray))) pendingPointZero = false;
+  if (pendingPointZero && !document.hidden && (manual || (aim?.ray && stable && Math.abs(pitch) <= 15))) {
+    if (manual) {
+      pointReference = manualPointReference;
+    } else {
+      const [x, y] = aim.ray;
+      const horizontal = Math.hypot(x, y);
+      pointReference = { source: aim.source, forward: [x / horizontal, y / horizontal] };
+    }
     pendingPointZero = false;
     viewport.fit();
     toast('Đã đặt mốc 0°.');
@@ -631,13 +652,26 @@ function renderPointPanel() {
   const liveRay = aim?.ray && pointReference?.source === aim.source && SurveyOrientation.aimInRoom(aim.ray, pointReference.forward);
   const ray = heldPointRay ?? liveRay;
   const full = points.length >= pointLimit;
-  const canSave = !!heldPointRay && !full && Number.isFinite(geometry.parseDistance(pointDistance.value));
-  const disableSensor = station?.simulated === true || !!heldPointRay || (!pointSimulation && (pointSensor.waiting || !!aim?.ray));
+  const readyToMeasure = manual ? !!liveRay : !!heldPointRay;
+  const canSave = readyToMeasure && !full && Number.isFinite(geometry.parseDistance(pointDistance.value));
+  const disableSensor = station?.simulated === true || !!heldPointRay ||
+    (pointDirectionMode === 'sensor' && (pointSensor.waiting || !!aim?.ray));
   $('point-sensor').disabled = disableSensor;
+  $('point-manual').setAttribute('aria-pressed', String(manual));
+  $('point-axis-field').hidden = manual;
   pointAxis.disabled = !!heldPointRay;
   $('point-simulate').disabled = station ? !station.simulated : points.length > 0;
-  $('point-simulate').setAttribute('aria-pressed', String(pointSimulation));
-  $('point-simulator').hidden = !pointSimulation;
+  $('point-simulate').setAttribute('aria-pressed', String(simulation));
+  $('point-simulator').hidden = !simulation;
+  $('point-level').hidden = manual;
+  $('point-live-aim').hidden = manual;
+  $('point-manual-inputs').hidden = !manual;
+  if (manual) {
+    for (const preset of pointPresets) {
+      const angle = aim[preset.dataset.anglePreset];
+      preset.setAttribute('aria-pressed', String(angle === Number(preset.dataset.angle)));
+    }
+  }
   $('point-calibration').hidden = !!pointReference;
   $('point-measure').hidden = !pointReference;
   $('point-height-field').hidden = points.length > 0;
@@ -646,7 +680,7 @@ function renderPointPanel() {
   if (pointZero.textContent !== zeroLabel) pointZero.textContent = zeroLabel;
   $('point-hold').disabled = !heldPointRay && (!liveRay || !stable || full);
   $('point-hold').textContent = heldPointRay ? 'Ngắm lại' : 'Giữ hướng';
-  pointDistance.disabled = !heldPointRay || full;
+  pointDistance.disabled = (!manual && !heldPointRay) || full;
   $('point-save').disabled = !canSave;
   const segments = pointPathStart === undefined ? 0 : points.length - 1 - pointPathStart;
   $('point-undo').hidden = segments === 0;
@@ -666,18 +700,22 @@ function renderPointPanel() {
   const usingTop = pointAxis.value === 'top';
   const alignAim = usingTop ? 'Giữ iPhone nằm ngang, màn hình hướng lên.' : 'Cầm iPhone đứng, hướng camera sau nhìn ngang.';
   if (heldPointRay) status = 'Nhập chiều dài đoạn vừa ngắm.';
-  else if (pendingPointZero && aim?.ray) status = pointSimulation ?
+  else if (manual && !pointReference) status = origin ?
+    'Chọn hướng thẳng làm 0° cho đường đo rồi bấm Đặt mốc 0°.' : 'Nhập cao độ điểm đầu.';
+  else if (manual && !aim.ray) status = 'Nhập góc xoay từ 0° đến 180° và góc ngẩng/cúi từ 0° đến 90°.';
+  else if (manual && !full) status = 'Chọn góc theo mốc 0° chung, nhập chiều dài rồi bấm Ghi đoạn.';
+  else if (pendingPointZero && aim?.ray) status = simulation ?
     'Đưa thanh ngẩng/cúi về gần 0° để chốt mốc.' : alignAim + ' Mốc sẽ được chốt khi hướng ngắm ổn định.';
   else if (!aim && pointSensor.waiting) status = pointSensor.status;
   else if (!aim && pointSensor.status) status = pointSensor.status + ' Mở trang trực tiếp trong Safari rồi thử lại.';
   else if (aim && !aim.ray) status = 'Đã nhận góc ngẩng/cúi. Chưa có hướng xoay để ghi điểm. Thử bật lại cảm biến trong Safari.';
   else if (!pointReference) {
     status = !origin ? 'Nhập cao độ điểm bắt đầu. Nhập 0 nếu lấy điểm này làm mốc cao độ.' :
-      pointSimulation ? 'Đưa thanh ngẩng/cúi về 0° rồi bấm Đặt mốc 0°.' :
+      simulation ? 'Đưa thanh ngẩng/cúi về 0° rồi bấm Đặt mốc 0°.' :
       last ? 'Đặt máy tại điểm đã ghi cuối cùng, ngắm song song với hướng 0° ban đầu rồi đặt lại mốc.' :
       alignAim + ' Tại điểm đầu tiên, chọn hướng 0° cho cả đường đo.';
   } else if (full) status = 'Không gian đã đạt giới hạn ' + fmt(pointLimit, 0) + ' điểm.';
-  else if (pointSimulation) status = 'Chọn hướng đoạn tiếp theo rồi bấm Giữ hướng.';
+  else if (simulation) status = 'Chọn hướng đoạn tiếp theo rồi bấm Giữ hướng.';
   else status = (last ? 'Chuyển thước tới điểm vừa ghi. ' : 'Đặt thước tại điểm xuất phát. ') +
     (usingTop ? 'Chĩa đầu iPhone theo tia laser rồi bấm Giữ hướng.' : 'Hướng camera sau theo tia laser rồi bấm Giữ hướng.');
   if ($('point-status').textContent !== status) $('point-status').textContent = status;
@@ -706,11 +744,16 @@ $('point-tool').onclick = () => {
   closeHeadingPanel();
   pointViewBefore = viewport.mode;
   const station = room().pointStation;
-  pointSimulation = station?.simulated ?? false;
+  pointDirectionMode = station?.manual ? 'manual' : station?.simulated ? 'simulation' : 'sensor';
+  if (pointDirectionMode === 'manual' && room().points?.length) pointReference = manualPointReference;
   pointAxis.value = station?.aimAxis ?? (station && !station.simulated ? 'camera' : 'top');
   pointHeight.value = station?.height ?? '0';
   $('point-yaw').value = 0;
   $('point-pitch').value = 0;
+  for (const axis of ['yaw', 'pitch']) {
+    $('point-manual-' + axis).value = '0';
+    $('point-manual-' + axis + '-side').value = '1';
+  }
   pointPanel.hidden = false;
   $('point-tool').setAttribute('aria-expanded', 'true');
   switchView('points');
@@ -718,16 +761,39 @@ $('point-tool').onclick = () => {
 };
 
 $('point-sensor').onclick = () => {
-  pointSimulation = false;
+  pointDirectionMode = 'sensor';
   resetPointAim();
   pointSensor.start();
 };
 $('point-simulate').onclick = () => {
+  const nextMode = pointDirectionMode === 'simulation' ? 'sensor' : 'simulation';
+  if (nextMode === 'sensor' && room().pointStation?.simulated) return;
   pointSensor.stop();
-  pointSimulation = !pointSimulation;
+  pointDirectionMode = nextMode;
   resetPointAim();
   renderPointPanel();
 };
+$('point-manual').onclick = () => {
+  if (pointDirectionMode === 'manual') return;
+  const hasZero = !!pointReference || !!room().points?.length;
+  pointSensor.stop();
+  pointDirectionMode = 'manual';
+  resetPointAim();
+  if (hasZero) pointReference = manualPointReference;
+  renderPointPanel();
+};
+for (const axis of ['yaw', 'pitch']) {
+  $('point-manual-' + axis).oninput = renderPointPanel;
+  $('point-manual-' + axis + '-side').onchange = renderPointPanel;
+}
+for (const preset of pointPresets) {
+  preset.onclick = () => {
+    const { anglePreset, angle } = preset.dataset;
+    $('point-manual-' + anglePreset).value = String(Math.abs(Number(angle)));
+    $('point-manual-' + anglePreset + '-side').value = Number(angle) < 0 ? '-1' : '1';
+    renderPointPanel();
+  };
+}
 pointAxis.onchange = () => {
   resetPointAim();
   renderPointPanel();
@@ -740,7 +806,7 @@ pointHeight.oninput = () => {
 
 pointZero.onclick = () => {
   pendingPointZero = !pendingPointZero;
-  if (pendingPointZero && !pointAim()?.ray && !pointSensor.waiting) pointSensor.start();
+  if (pendingPointZero && pointDirectionMode === 'sensor' && !pointAim()?.ray && !pointSensor.waiting) pointSensor.start();
   else renderPointPanel();
 };
 
@@ -758,9 +824,12 @@ $('point-form').onsubmit = event => {
   const distance = geometry.parseDistance(pointDistance.value);
   const points = active.points ?? [];
   const origin = pointOrigin(points);
-  const point = heldPointRay.map((axis, index) => Math.round((origin[index] + axis * distance) * 100) / 100);
+  const manual = pointDirectionMode === 'manual';
+  const ray = manual ? pointAim().ray : heldPointRay;
+  const point = ray.map((axis, index) => Math.round((origin[index] + axis * distance) * 100) / 100);
   if (!point.every(validPointCoordinate)) return toast('Điểm vượt phạm vi tọa độ có thể lưu.');
-  active.pointStation ??= { height: points.length ? 0 : origin[2], simulated: pointSimulation };
+  active.pointStation ??= { height: points.length ? 0 : origin[2], simulated: pointDirectionMode === 'simulation' };
+  active.pointStation.manual = manual;
   active.pointStation.aimAxis = pointAxis.value;
   if (!points.length) points.push(origin);
   active.pointPathStart ??= points.length - 1;
@@ -783,7 +852,7 @@ $('point-undo').onclick = () => {
 };
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden || pointPanel.hidden || pointSimulation || pointSensor.requestingPermission) return;
+  if (!document.hidden || pointPanel.hidden || pointDirectionMode !== 'sensor' || pointSensor.requestingPermission) return;
   pointSensor.stop();
   if (!heldPointRay) resetPointAim();
   renderPointPanel();

@@ -90,14 +90,15 @@
           <section class="heading-panel" id="point-panel" aria-label="Đo nối điểm bằng điện thoại" hidden>
             <div class="heading-buttons point-toolbar">
               <button class="button" id="point-sensor">Bật cảm biến</button>
+              <button class="button" id="point-manual" type="button" aria-pressed="false">Nhập góc</button>
               <button class="text-button" id="point-simulate" aria-pressed="false">Mô phỏng</button>
-              <label>Trục ngắm<select id="point-axis"><option value="top">Đầu iPhone</option><option value="camera">Camera sau</option></select></label>
+              <label id="point-axis-field">Trục ngắm<select id="point-axis"><option value="top">Đầu iPhone</option><option value="camera">Camera sau</option></select></label>
             </div>
             <div class="field-grid point-simulator" id="point-simulator" hidden>
               <label>Xoay trái/phải<input id="point-yaw" type="range" min="-180" max="180" value="0"></label>
               <label>Ngẩng/cúi<input id="point-pitch" type="range" min="-90" max="90" value="0"></label>
             </div>
-            <div class="point-level">
+            <div class="point-level" id="point-level">
               <div class="point-level-graphic" aria-hidden="true"><span id="point-level-arrow" hidden></span></div>
               <div><span>Góc ngẩng/cúi trực tiếp</span><strong id="point-live-pitch">—</strong></div>
             </div>
@@ -108,9 +109,35 @@
             </div>
             <div id="point-measure" hidden>
               <p class="point-readings" id="point-leg"></p>
-              <div class="point-aim">
+              <div class="point-aim" id="point-live-aim">
                 <div class="point-readings" id="point-angles"></div>
                 <button class="button" id="point-hold">Giữ hướng</button>
+              </div>
+              <div class="field-grid point-manual-inputs" id="point-manual-inputs" hidden>
+                <fieldset>
+                  <legend>Xoay trái/phải (°)</legend>
+                  <div class="point-angle-input">
+                    <select id="point-manual-yaw-side" aria-label="Chiều xoay"><option value="1">Trái</option><option value="-1">Phải</option></select>
+                    <input id="point-manual-yaw" aria-label="Góc xoay tính bằng độ" inputmode="decimal" maxlength="8" value="0">
+                  </div>
+                  <div class="point-presets">
+                    <button class="button" type="button" data-angle-preset="yaw" data-angle="90" aria-pressed="false">Trái 90°</button>
+                    <button class="button" type="button" data-angle-preset="yaw" data-angle="0" aria-pressed="true">Thẳng 0°</button>
+                    <button class="button" type="button" data-angle-preset="yaw" data-angle="-90" aria-pressed="false">Phải 90°</button>
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend>Ngẩng/cúi (°)</legend>
+                  <div class="point-angle-input">
+                    <select id="point-manual-pitch-side" aria-label="Chiều ngẩng hoặc cúi"><option value="1">Lên</option><option value="-1">Xuống</option></select>
+                    <input id="point-manual-pitch" aria-label="Góc ngẩng hoặc cúi tính bằng độ" inputmode="decimal" maxlength="8" value="0">
+                  </div>
+                  <div class="point-presets">
+                    <button class="button" type="button" data-angle-preset="pitch" data-angle="90" aria-pressed="false">Lên 90°</button>
+                    <button class="button" type="button" data-angle-preset="pitch" data-angle="0" aria-pressed="true">Ngang 0°</button>
+                    <button class="button" type="button" data-angle-preset="pitch" data-angle="-90" aria-pressed="false">Xuống 90°</button>
+                  </div>
+                </fieldset>
               </div>
               <form class="point-row" id="point-form">
                 <label>Dài đoạn (mm)<input id="point-distance" inputmode="decimal" maxlength="32" enterkeyhint="done" disabled></label>

@@ -98,7 +98,15 @@ h1 { margin: 4px 0 0; font-size: clamp(1.55rem, 2.8vw, 2.45rem); line-height: 1.
 .point-history { justify-content: space-between; margin-top: 5px; }
 .point-simulator { margin-top: 7px; }
 .point-toolbar { align-items: end; }
-.point-toolbar select { min-height: 44px; border: 1px solid #cbd3e2; border-radius: 7px; background: #fff; padding: 5px 7px; color: var(--ink); font-size: .94rem; }
+.point-toolbar select, .point-angle-input select, .point-angle-input input { min-height: 44px; border: 1px solid #cbd3e2; border-radius: 7px; background: #fff; padding: 5px 7px; color: var(--ink); font-size: 1rem; }
+.point-manual-inputs { margin-bottom: 8px; }
+.point-manual-inputs fieldset { min-width: 0; margin: 0; padding: 5px; border: 1px solid var(--line); border-radius: 8px; }
+.point-manual-inputs legend { padding-inline: 3px; color: var(--muted); font-size: .8rem; }
+.point-angle-input { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .7fr); gap: 4px; }
+.point-angle-input input, .point-angle-input select { width: 100%; min-width: 0; }
+.point-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; margin-top: 5px; }
+.point-presets .button { min-height: 44px; padding: 3px 1px; white-space: normal; text-align: center; justify-content: center; font-size: .75rem; }
+#point-manual[aria-pressed="true"], .point-presets .button[aria-pressed="true"] { background: var(--accent-soft); border-color: #c9c2fb; color: var(--accent-dark); }
 .point-level { margin-top: 8px; display: flex; align-items: center; gap: 10px; min-height: 58px; }
 .point-level > div:last-child { display: grid; gap: 3px; color: var(--muted); font-size: .8rem; }
 .point-level strong { color: var(--accent-dark); font-size: 1.15rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
