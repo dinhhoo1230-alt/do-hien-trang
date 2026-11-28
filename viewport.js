@@ -5,16 +5,17 @@ class SurveyViewport {
     this.canvas = canvas;
     this.context = canvas.getContext('2d');
     this.mode = '3d';
+    this.pointPlan = false;
     this.planRotation = 0;
     this.alignPlanToPhone = false;
     this.cut = true;
     this.fit();
     new ResizeObserver(() => this.draw()).observe(canvas);
     window.screen.orientation?.addEventListener('change', () => {
-      if (this.alignPlanToPhone) this.draw();
+      if (this.alignPlanToPhone || this.mode === 'points') this.draw();
     });
     canvas.addEventListener('pointerdown', event => {
-      if (this.mode === 'plan' || event.button !== 0) return;
+      if (this.topDown || event.button !== 0) return;
       canvas.setPointerCapture(event.pointerId);
       this.drag = [event.clientX, event.clientY];
     });
@@ -43,14 +44,27 @@ class SurveyViewport {
 
   setMode(mode) {
     this.mode = mode;
-    this.canvas.classList.toggle('plan', mode === 'plan');
+    this.canvas.classList.toggle('plan', this.topDown);
     this.fit();
+  }
+
+  get topDown() {
+    return this.mode === 'plan' || (this.mode === 'points' && this.pointPlan);
+  }
+
+  setPointPlan(plan) {
+    this.pointPlan = plan;
+    this.drag = null;
+    this.canvas.classList.toggle('plan', this.topDown);
+    this.draw();
   }
 
   fit() {
     this.zoom = 1;
     this.azimuth = -0.65;
     this.elevation = 0.61;
+    const [x, y] = this.projection3d()([1, 0, 0]);
+    this.initialForwardAngle = Math.atan2(y, x);
     this.draw();
   }
 
@@ -73,8 +87,12 @@ class SurveyViewport {
     if (this.mode === 'points') this.draw();
   }
 
+  get screenAngle() {
+    return window.screen.orientation?.angle ?? 0;
+  }
+
   get planScreenOffset() {
-    return this.alignPlanToPhone ? (window.screen.orientation?.angle ?? 0) - 90 : 0;
+    return this.alignPlanToPhone ? this.screenAngle - 90 : 0;
   }
 
   draw() {
@@ -222,17 +240,28 @@ class SurveyViewport {
       (x * sa + y * ca) * ce - z * se];
   }
 
+  pointProjection() {
+    const project = this.pointPlan ? ([x, y, z]) => [-y, -x, z] : this.projection3d();
+    const angle = this.screenAngle * Math.PI / 180 - (this.pointPlan ? 0 : Math.PI / 2 + this.initialForwardAngle);
+    const cosine = Math.cos(angle);
+    const sine = Math.sin(angle);
+    return (point) => {
+      const [x, y, depth] = project(point);
+      return [x * cosine - y * sine, x * sine + y * cosine, depth];
+    };
+  }
+
   drawPointSurvey(width, height) {
     const ctx = this.context;
     const { points = [], height: stationHeight, ray } = this.pointSurvey ?? {};
-    const project = this.projection3d();
+    const project = this.pointProjection();
     const floor = project([0, 0, 0]);
     const station = project([0, 0, stationHeight ?? 0]);
     const projected = points.map(project);
     const fit = this.fitProjection([floor, station, ...projected], width, height, 78);
     const base = fit(floor);
     const origin = fit(station);
-    if (stationHeight !== undefined) {
+    if (!this.pointPlan && stationHeight !== undefined) {
       ctx.setLineDash([4, 4]);
       this.path([base, origin], false);
       ctx.strokeStyle = '#7775a8';
@@ -335,6 +364,7 @@ class SurveyViewport {
     ctx.lineWidth = 2;
     for (const [axis, label, color] of axes) {
       const [x, y] = project(axis);
+      if (Math.hypot(x, y) < 0.001) continue;
       this.path([origin, [origin[0] + x * 22, origin[1] + y * 22]], false);
       ctx.strokeStyle = color;
       ctx.stroke();

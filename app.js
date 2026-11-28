@@ -307,27 +307,40 @@ $('measure-content').addEventListener('click', event => {
   $('measure-content').querySelector('[data-edge="' + focusIndex + '"][data-part="length"]')?.focus();
 });
 
-function switchView(mode) {
-  const plan = mode === 'plan';
+function renderViewControls() {
+  const { mode, pointPlan, topDown } = viewport;
   const points = mode === 'points';
-  $('view-plan').setAttribute('aria-pressed', String(plan));
-  $('view-3d').setAttribute('aria-pressed', String(mode === '3d'));
+  $('view-plan').setAttribute('aria-pressed', String(topDown));
+  $('view-3d').setAttribute('aria-pressed', String(!topDown));
   $('cut-control').hidden = mode !== '3d';
   $('room-stats').hidden = points;
-  $('view-hint').textContent = plan ? 'Hình chiếu bằng · mm' : 'Kéo để xoay · Cuộn để thu phóng';
+  $('view-hint').textContent = topDown ? 'Hình chiếu bằng · mm' : 'Kéo để xoay · Cuộn để thu phóng';
+  const toggle = $('point-view-toggle');
+  toggle.hidden = !points;
+  toggle.textContent = pointPlan ? 'Góc 3D' : 'Nhìn từ trên';
+}
+
+function switchView(mode) {
   viewport.setMode(mode);
+  renderViewControls();
   renderModel();
 }
 
+function switchPointView(plan) {
+  viewport.setPointPlan(plan);
+  renderViewControls();
+}
+
 $('view-plan').onclick = () => {
-  closePointPanel();
+  if (viewport.mode === 'points') return switchPointView(true);
   switchView('plan');
 };
 $('view-3d').onclick = () => {
+  if (viewport.mode === 'points') return switchPointView(false);
   closeHeadingPanel();
-  closePointPanel();
   switchView('3d');
 };
+$('point-view-toggle').onclick = () => switchPointView(!viewport.pointPlan);
 $('zoom-in').onclick = () => viewport.zoomBy(1.2);
 $('zoom-out').onclick = () => viewport.zoomBy(1 / 1.2);
 $('fit').onclick = () => viewport.fit();
@@ -602,6 +615,7 @@ function renderPointPanel() {
     const horizontal = Math.hypot(x, y);
     pointReference = { source: aim.source, forward: [x / horizontal, y / horizontal], height: enteredHeight };
     pendingPointZero = false;
+    viewport.fit();
     toast('Đã đặt mốc 0°.');
   }
   renderLivePitch(pitch);
@@ -634,7 +648,7 @@ function renderPointPanel() {
     (previous ? ' · Chênh cao ' + fmt(last[2] - previous[2], 0) + ' mm' : '');
   if ($('point-count').textContent !== count) $('point-count').textContent = count;
   const angles = ray && SurveyOrientation.aimAngles(ray);
-  const heading = angles && angles.yaw !== null ? fmt(angles.yaw, 1) + '°' : '—';
+  const heading = angles && angles.yaw !== null ? fmt(Math.abs(angles.yaw) < 0.05 ? 0 : angles.yaw, 1) + '°' : '—';
   const angleText = 'Xoay ' + heading + (heldPointRay ? ' · Đã giữ ' + fmt(angles.pitch, 1) + '°' : '');
   if ($('point-angles').textContent !== angleText) $('point-angles').textContent = angleText;
   let status;
