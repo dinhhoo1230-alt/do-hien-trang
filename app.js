@@ -590,11 +590,25 @@ function readManualAngle(axis, limit) {
   return NaN;
 }
 
+function lastPathHeading({ points, pointPathStart }) {
+  if (pointPathStart === undefined) return 0;
+  for (let index = points.length - 1; index > pointPathStart; index--) {
+    const [x, y] = points[index];
+    const [previousX, previousY] = points[index - 1];
+    const dx = x - previousX;
+    const dy = y - previousY;
+    if (dx || dy) return Math.atan2(dy, dx) * 180 / Math.PI;
+  }
+  return 0;
+}
+
 function pointAim() {
   if (pointDirectionMode === 'manual') {
     const yaw = readManualAngle('yaw', 180);
     const pitch = readManualAngle('pitch', 90);
-    const ray = Number.isFinite(yaw) && Number.isFinite(pitch) ? SurveyOrientation.direction(yaw, pitch) : undefined;
+    const ray = Number.isFinite(yaw) && Number.isFinite(pitch)
+      ? SurveyOrientation.direction(lastPathHeading(room()) + yaw, pitch)
+      : undefined;
     return { source: 'manual', yaw, pitch, ray };
   }
   if (pointDirectionMode === 'sensor') return pointSensor.sample?.axis === pointAxis.value ? pointSensor.sample : undefined;
@@ -702,8 +716,10 @@ function renderPointPanel() {
   if (heldPointRay) status = 'Nhập chiều dài đoạn vừa ngắm.';
   else if (manual && !pointReference) status = origin ?
     'Chọn hướng thẳng làm 0° cho đường đo rồi bấm Đặt mốc 0°.' : 'Nhập cao độ điểm đầu.';
-  else if (manual && !aim.ray) status = 'Nhập góc xoay từ 0° đến 180° và góc ngẩng/cúi từ 0° đến 90°.';
-  else if (manual && !full) status = 'Chọn góc theo mốc 0° chung, nhập chiều dài rồi bấm Ghi đoạn.';
+  else if (manual && !aim.ray) status = 'Nhập góc rẽ từ 0° đến 180° và góc ngẩng/cúi từ 0° đến 90°.';
+  else if (manual && !full) status = segments ?
+    'Trái/phải tính từ hướng đi gần nhất trên mặt bằng. Nhập chiều dài rồi bấm Ghi đoạn.' :
+    'Đoạn đầu tính từ mốc 0°. Chọn góc, nhập chiều dài rồi bấm Ghi đoạn.';
   else if (pendingPointZero && aim?.ray) status = simulation ?
     'Đưa thanh ngẩng/cúi về gần 0° để chốt mốc.' : alignAim + ' Mốc sẽ được chốt khi hướng ngắm ổn định.';
   else if (!aim && pointSensor.waiting) status = pointSensor.status;
@@ -729,6 +745,13 @@ function resetPointAim() {
   pointDistance.value = '';
 }
 
+function resetManualAngles() {
+  for (const axis of ['yaw', 'pitch']) {
+    $('point-manual-' + axis).value = '0';
+    $('point-manual-' + axis + '-side').value = '1';
+  }
+}
+
 function closePointPanel() {
   if (pointPanel.hidden) return;
   pointPanel.hidden = true;
@@ -750,10 +773,7 @@ $('point-tool').onclick = () => {
   pointHeight.value = station?.height ?? '0';
   $('point-yaw').value = 0;
   $('point-pitch').value = 0;
-  for (const axis of ['yaw', 'pitch']) {
-    $('point-manual-' + axis).value = '0';
-    $('point-manual-' + axis + '-side').value = '1';
-  }
+  resetManualAngles();
   pointPanel.hidden = false;
   $('point-tool').setAttribute('aria-expanded', 'true');
   switchView('points');
@@ -837,6 +857,7 @@ $('point-form').onsubmit = event => {
   active.points = points;
   heldPointRay = undefined;
   pointDistance.value = '';
+  resetManualAngles();
   persist();
   renderPointPanel();
 };
@@ -847,6 +868,7 @@ $('point-undo').onclick = () => {
   active.points.pop();
   heldPointRay = undefined;
   pointDistance.value = '';
+  resetManualAngles();
   persist();
   renderPointPanel();
 };
