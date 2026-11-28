@@ -82,8 +82,8 @@ class SurveyViewport {
     this.draw();
   }
 
-  setPointSurvey(points, height, ray) {
-    this.pointSurvey = { points, height, ray };
+  setPointSurvey(points = [], origin, ray, pathStart) {
+    this.pointSurvey = { points, origin, ray, pathStart };
     if (this.mode === 'points') this.draw();
   }
 
@@ -253,21 +253,28 @@ class SurveyViewport {
 
   drawPointSurvey(width, height) {
     const ctx = this.context;
-    const { points = [], height: stationHeight, ray } = this.pointSurvey ?? {};
+    const { points = [], origin: station, ray, pathStart } = this.pointSurvey ?? {};
     const project = this.pointProjection();
-    const floor = project([0, 0, 0]);
-    const station = project([0, 0, stationHeight ?? 0]);
+    const [originX, originY] = station ?? [0, 0];
+    const floor = project([originX, originY, 0]);
+    const projectedStation = station ? project(station) : floor;
     const projected = points.map(project);
-    const fit = this.fitProjection([floor, station, ...projected], width, height, 78);
+    const fit = this.fitProjection([floor, projectedStation, ...projected], width, height, 78);
     const base = fit(floor);
-    const origin = fit(station);
-    if (!this.pointPlan && stationHeight !== undefined) {
+    const origin = fit(projectedStation);
+    if (!this.pointPlan && station && station[2] !== 0) {
       ctx.setLineDash([4, 4]);
       this.path([base, origin], false);
       ctx.strokeStyle = '#7775a8';
       ctx.lineWidth = 1.5;
       ctx.stroke();
       ctx.setLineDash([]);
+    }
+    if (pathStart !== undefined && pathStart < projected.length - 1) {
+      this.path(projected.slice(pathStart).map(fit), false);
+      ctx.strokeStyle = '#6558ba';
+      ctx.lineWidth = 2;
+      ctx.stroke();
     }
     for (const [index, point] of projected.entries()) {
       const [x, y] = fit(point);

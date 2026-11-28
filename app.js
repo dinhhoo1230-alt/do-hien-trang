@@ -45,6 +45,10 @@ function validateProject(data) {
         !room.points.every(point => Array.isArray(point) && point.length === 3 && point.every(validPointCoordinate)))) {
       throw new Error('Tệp chứa điểm 3D không hợp lệ.');
     }
+    if (room.pointPathStart !== undefined && (!Number.isInteger(room.pointPathStart) ||
+        room.pointPathStart < 0 || room.pointPathStart >= (room.points?.length ?? 0))) {
+      throw new Error('Tệp chứa đường đo nối điểm không hợp lệ.');
+    }
     if (room.pointStation !== undefined && (!room.pointStation || !validPointCoordinate(room.pointStation.height) ||
         room.pointStation.height < 0 || typeof room.pointStation.simulated !== 'boolean' ||
         (room.pointStation.aimAxis !== undefined && !['top', 'camera'].includes(room.pointStation.aimAxis)))) {
@@ -600,26 +604,30 @@ function readPointHeight() {
   return geometry.parseNumber(pointHeight.value) === 0 ? 0 : geometry.parseDistance(pointHeight.value);
 }
 
+function pointOrigin(points) {
+  if (points.length) return points.at(-1);
+  const height = readPointHeight();
+  return Number.isFinite(height) ? [0, 0, height] : undefined;
+}
+
 function renderPointPanel() {
   if (pointPanel.hidden) return;
-  const { points = [], pointStation: station } = room();
+  const { points = [], pointStation: station, pointPathStart } = room();
   const aim = pointAim();
   if (!heldPointRay && pointReference && aim?.ray && pointReference.source !== aim.source) resetPointAim();
   const stable = pointSimulation || pointSensor.stable;
   const pitch = aim?.pitch;
-  const enteredHeight = readPointHeight();
-  const validHeight = Number.isFinite(enteredHeight);
-  if (pendingPointZero && (!validHeight || (!pointSensor.waiting && !aim?.ray))) pendingPointZero = false;
+  const origin = pointOrigin(points);
+  if (pendingPointZero && (!origin || (!pointSensor.waiting && !aim?.ray))) pendingPointZero = false;
   if (pendingPointZero && aim?.ray && stable && !document.hidden && Math.abs(pitch) <= 15) {
     const [x, y] = aim.ray;
     const horizontal = Math.hypot(x, y);
-    pointReference = { source: aim.source, forward: [x / horizontal, y / horizontal], height: enteredHeight };
+    pointReference = { source: aim.source, forward: [x / horizontal, y / horizontal] };
     pendingPointZero = false;
     viewport.fit();
     toast('Đã đặt mốc 0°.');
   }
   renderLivePitch(pitch);
-  const height = pointReference?.height ?? station?.height;
   const liveRay = aim?.ray && pointReference?.source === aim.source && SurveyOrientation.aimInRoom(aim.ray, pointReference.forward);
   const ray = heldPointRay ?? liveRay;
   const full = points.length >= pointLimit;
@@ -627,25 +635,28 @@ function renderPointPanel() {
   const disableSensor = station?.simulated === true || !!heldPointRay || (!pointSimulation && (pointSensor.waiting || !!aim?.ray));
   $('point-sensor').disabled = disableSensor;
   pointAxis.disabled = !!heldPointRay;
-  $('point-simulate').disabled = station?.simulated === false;
+  $('point-simulate').disabled = station ? !station.simulated : points.length > 0;
   $('point-simulate').setAttribute('aria-pressed', String(pointSimulation));
   $('point-simulator').hidden = !pointSimulation;
   $('point-calibration').hidden = !!pointReference;
   $('point-measure').hidden = !pointReference;
-  pointHeight.disabled = !!station;
-  pointZero.disabled = !validHeight;
+  $('point-height-field').hidden = points.length > 0;
+  pointZero.disabled = !origin;
   const zeroLabel = pendingPointZero ? 'Hủy đặt mốc' : 'Đặt mốc 0°';
   if (pointZero.textContent !== zeroLabel) pointZero.textContent = zeroLabel;
   $('point-hold').disabled = !heldPointRay && (!liveRay || !stable || full);
   $('point-hold').textContent = heldPointRay ? 'Ngắm lại' : 'Giữ hướng';
   pointDistance.disabled = !heldPointRay || full;
   $('point-save').disabled = !canSave;
-  $('point-undo').hidden = !points.length;
+  const segments = pointPathStart === undefined ? 0 : points.length - 1 - pointPathStart;
+  $('point-undo').hidden = segments === 0;
+  const from = segments + 1;
+  const nextLeg = 'Đo từ điểm ' + from + ' đến điểm ' + (from + 1);
+  if ($('point-leg').textContent !== nextLeg) $('point-leg').textContent = nextLeg;
   const last = points.at(-1);
-  const previous = points.at(-2);
-  const count = fmt(points.length, 0) + ' điểm' + (station?.simulated ? ' mô phỏng' : '') +
-    (last ? ' · Z cuối ' + fmt(last[2], 0) + ' mm' : '') +
-    (previous ? ' · Chênh cao ' + fmt(last[2] - previous[2], 0) + ' mm' : '');
+  const count = fmt(segments, 0) + ' đoạn' + (station?.simulated ? ' mô phỏng' : '') +
+    (last ? ' · Z hiện tại ' + fmt(last[2], 1) + ' mm' : '') +
+    (segments ? ' · Chênh cao ' + fmt(last[2] - points.at(-2)[2], 1) + ' mm' : '');
   if ($('point-count').textContent !== count) $('point-count').textContent = count;
   const angles = ray && SurveyOrientation.aimAngles(ray);
   const heading = angles && angles.yaw !== null ? fmt(Math.abs(angles.yaw) < 0.05 ? 0 : angles.yaw, 1) + '°' : '—';
@@ -654,23 +665,23 @@ function renderPointPanel() {
   let status;
   const usingTop = pointAxis.value === 'top';
   const alignAim = usingTop ? 'Giữ iPhone nằm ngang, màn hình hướng lên.' : 'Cầm iPhone đứng, hướng camera sau nhìn ngang.';
-  if (heldPointRay) status = 'Nhập khoảng cách laser theo hướng đã giữ.';
+  if (heldPointRay) status = 'Nhập chiều dài đoạn vừa ngắm.';
   else if (pendingPointZero && aim?.ray) status = pointSimulation ?
     'Đưa thanh ngẩng/cúi về gần 0° để chốt mốc.' : alignAim + ' Mốc sẽ được chốt khi hướng ngắm ổn định.';
   else if (!aim && pointSensor.waiting) status = pointSensor.status;
   else if (!aim && pointSensor.status) status = pointSensor.status + ' Mở trang trực tiếp trong Safari rồi thử lại.';
   else if (aim && !aim.ray) status = 'Đã nhận góc ngẩng/cúi. Chưa có hướng xoay để ghi điểm. Thử bật lại cảm biến trong Safari.';
   else if (!pointReference) {
-    status = !validHeight ? 'Nhập cao máy. Bạn có thể nhập 0 để dùng vị trí máy làm mốc cao độ.' :
+    status = !origin ? 'Nhập cao độ điểm bắt đầu. Nhập 0 nếu lấy điểm này làm mốc cao độ.' :
       pointSimulation ? 'Đưa thanh ngẩng/cúi về 0° rồi bấm Đặt mốc 0°.' :
-      station ? 'Trở về đúng vị trí và hướng ngang đã dùng, rồi đặt lại mốc 0°.' :
-      alignAim + ' Chĩa theo hướng mốc rồi bấm Đặt mốc 0°.';
+      last ? 'Đặt máy tại điểm đã ghi cuối cùng, ngắm song song với hướng 0° ban đầu rồi đặt lại mốc.' :
+      alignAim + ' Tại điểm đầu tiên, chọn hướng 0° cho cả đường đo.';
   } else if (full) status = 'Không gian đã đạt giới hạn ' + fmt(pointLimit, 0) + ' điểm.';
-  else status = pointSimulation ? 'Kéo thanh xoay và ngẩng/cúi, rồi bấm Giữ hướng.' : usingTop ?
-    'Nâng hoặc hạ đầu iPhone theo tia laser rồi bấm Giữ hướng.' :
-    'Hướng camera sau theo tia laser rồi bấm Giữ hướng.';
+  else if (pointSimulation) status = 'Chọn hướng đoạn tiếp theo rồi bấm Giữ hướng.';
+  else status = (last ? 'Chuyển thước tới điểm vừa ghi. ' : 'Đặt thước tại điểm xuất phát. ') +
+    (usingTop ? 'Chĩa đầu iPhone theo tia laser rồi bấm Giữ hướng.' : 'Hướng camera sau theo tia laser rồi bấm Giữ hướng.');
   if ($('point-status').textContent !== status) $('point-status').textContent = status;
-  viewport.setPointSurvey(points, height, ray);
+  viewport.setPointSurvey(points, origin, ray, pointPathStart);
 }
 
 function resetPointAim() {
@@ -686,7 +697,7 @@ function closePointPanel() {
   $('point-tool').setAttribute('aria-expanded', 'false');
   pointSensor.stop();
   resetPointAim();
-  viewport.setPointSurvey([], undefined, undefined);
+  viewport.setPointSurvey();
   switchView(pointViewBefore);
 }
 
@@ -697,7 +708,7 @@ $('point-tool').onclick = () => {
   const station = room().pointStation;
   pointSimulation = station?.simulated ?? false;
   pointAxis.value = station?.aimAxis ?? (station && !station.simulated ? 'camera' : 'top');
-  pointHeight.value = station?.height ?? '';
+  pointHeight.value = station?.height ?? '0';
   $('point-yaw').value = 0;
   $('point-pitch').value = 0;
   pointPanel.hidden = false;
@@ -745,11 +756,16 @@ $('point-form').onsubmit = event => {
   if ($('point-save').disabled) return;
   const active = room();
   const distance = geometry.parseDistance(pointDistance.value);
-  const height = pointReference.height;
-  const point = heldPointRay.map((axis, index) => Math.round(axis * distance + (index === 2 ? height : 0)));
+  const points = active.points ?? [];
+  const origin = pointOrigin(points);
+  const point = heldPointRay.map((axis, index) => Math.round((origin[index] + axis * distance) * 100) / 100);
   if (!point.every(validPointCoordinate)) return toast('Điểm vượt phạm vi tọa độ có thể lưu.');
-  active.pointStation = { height, simulated: pointSimulation, aimAxis: pointAxis.value };
-  (active.points ??= []).push(point);
+  active.pointStation ??= { height: points.length ? 0 : origin[2], simulated: pointSimulation };
+  active.pointStation.aimAxis = pointAxis.value;
+  if (!points.length) points.push(origin);
+  active.pointPathStart ??= points.length - 1;
+  points.push(point);
+  active.points = points;
   heldPointRay = undefined;
   pointDistance.value = '';
   persist();
@@ -758,9 +774,10 @@ $('point-form').onsubmit = event => {
 
 $('point-undo').onclick = () => {
   const active = room();
-  if (!active.points?.length) return;
+  if (active.pointPathStart === undefined || active.points.length <= active.pointPathStart + 1) return;
   active.points.pop();
-  if (!active.points.length) delete active.pointStation;
+  heldPointRay = undefined;
+  pointDistance.value = '';
   persist();
   renderPointPanel();
 };
