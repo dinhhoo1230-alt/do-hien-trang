@@ -15,18 +15,23 @@ class SurveyViewport {
       if (this.alignPlanToPhone || (this.mode === 'points' && this.pointPlan)) this.draw();
     });
     canvas.addEventListener('pointerdown', event => {
-      if (this.topDown || event.button !== 0) return;
+      if (this.topDown || this.drag || event.button !== 0) return;
       canvas.setPointerCapture(event.pointerId);
-      this.drag = [event.clientX, event.clientY];
+      this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
     });
     canvas.addEventListener('pointermove', event => {
-      if (!this.drag) return;
-      this.azimuth += (event.clientX - this.drag[0]) * 0.009;
-      this.elevation = Math.max(0.12, Math.min(1.43, this.elevation + (event.clientY - this.drag[1]) * 0.009));
-      this.drag = [event.clientX, event.clientY];
-      this.draw();
+      const drag = this.drag;
+      if (!drag || drag.id !== event.pointerId) return;
+      this.azimuth += (event.clientX - drag.x) * 0.009;
+      this.elevation = Math.max(0.12, Math.min(1.43, this.elevation + (event.clientY - drag.y) * 0.009));
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      this.queueDraw();
     });
-    const endDrag = () => { this.drag = null; };
+    const endDrag = event => {
+      if (this.drag?.id === event.pointerId) this.drag = null;
+    };
+    canvas.addEventListener('pointerup', endDrag);
     canvas.addEventListener('lostpointercapture', endDrag);
     canvas.addEventListener('pointercancel', endDrag);
     canvas.addEventListener('wheel', event => {
@@ -39,6 +44,7 @@ class SurveyViewport {
   update(model, profile) {
     this.model = model;
     this.profile = profile;
+    this.modelOrbit = model?.meshes?.length ? this.orbitBounds(model.meshes.flatMap(mesh => mesh.vertices)) : undefined;
     this.draw();
   }
 
@@ -60,6 +66,7 @@ class SurveyViewport {
   }
 
   fit() {
+    this.drag = null;
     this.zoom = 1;
     this.azimuth = this.mode === 'points' ? Math.PI / 4 : -0.65;
     this.elevation = 0.61;
@@ -81,8 +88,18 @@ class SurveyViewport {
   }
 
   setPointSurvey(points = [], origin, ray, pathStart) {
-    this.pointSurvey = { points, origin, ray, pathStart };
-    if (this.mode === 'points') this.draw();
+    const previous = this.pointSurvey;
+    const last = points.at(-1);
+    const sameOrigin = previous?.origin === origin || origin?.every((value, axis) => value === previous?.origin?.[axis]);
+    const station = origin ?? [0, 0, 0];
+    const orbit = previous?.points === points && previous.last === last && sameOrigin
+      ? previous.orbit
+      : this.orbitBounds([...points, station, [station[0], station[1], 0]]);
+    this.pointSurvey = { points, origin, ray, pathStart, last, orbit };
+    if (this.mode === 'points') {
+      if (this.drag) this.queueDraw();
+      else this.draw();
+    }
   }
 
   get screenAngle() {
@@ -91,6 +108,14 @@ class SurveyViewport {
 
   get planScreenOffset() {
     return this.alignPlanToPhone ? this.screenAngle - 90 : 0;
+  }
+
+  queueDraw() {
+    if (this.drawRequest !== undefined) return;
+    this.drawRequest = requestAnimationFrame(() => {
+      this.drawRequest = undefined;
+      this.draw();
+    });
   }
 
   draw() {
@@ -131,6 +156,23 @@ class SurveyViewport {
     const scale = this.zoom * Math.min(Math.max(width - padding * 2, 40) / Math.max(maxX - minX, 1),
       Math.max(height - padding * 2, 40) / Math.max(maxY - minY, 1));
     return ([x, y]) => [width / 2 + (x - (minX + maxX) / 2) * scale, height / 2 + (y - (minY + maxY) / 2) * scale];
+  }
+
+  orbitBounds(points) {
+    const center = [0, 1, 2].map(axis => {
+      const coordinates = points.map(point => point[axis]);
+      return (Math.min(...coordinates) + Math.max(...coordinates)) / 2;
+    });
+    const radius = Math.max(1, ...points.map(([x, y, z]) => Math.hypot(x - center[0], y - center[1], z - center[2])));
+    return { center, radius };
+  }
+
+  fitOrbit(orbit, project, width, height) {
+    const [centerX, centerY] = project(orbit?.center ?? [0, 0, 0]);
+    const padding = width > 600 ? 66 : 44;
+    const span = Math.max(40, Math.min(width, height) - 2 * padding);
+    const scale = this.zoom * span / (2 * (orbit?.radius ?? 1));
+    return ([x, y]) => [width / 2 + (x - centerX) * scale, height / 2 + (y - centerY) * scale];
   }
 
   path(points, closed = true) {
@@ -248,13 +290,14 @@ class SurveyViewport {
 
   drawPointSurvey(width, height) {
     const ctx = this.context;
-    const { points = [], origin: station, ray, pathStart } = this.pointSurvey ?? {};
+    const { points = [], origin: station, ray, pathStart, orbit } = this.pointSurvey ?? {};
     const project = this.pointProjection();
     const [originX, originY] = station ?? [0, 0];
     const floor = project([originX, originY, 0]);
     const projectedStation = station ? project(station) : floor;
     const projected = points.map(project);
-    const fit = this.fitProjection([floor, projectedStation, ...projected], width, height, 78);
+    const fit = this.pointPlan ? this.fitProjection([floor, projectedStation, ...projected], width, height, 78) :
+      this.fitOrbit(orbit, project, width, height);
     const base = fit(floor);
     const origin = fit(projectedStation);
     if (!this.pointPlan && station && station[2] !== 0) {
@@ -314,7 +357,7 @@ class SurveyViewport {
       const near = ((b[1] - a[1]) * sa - (b[0] - a[0]) * ca) < -0.001;
       return mesh.vertices.map(([x, y, z]) => project([x, y, near && z > 0 ? Math.min(wallHeight * 0.16, 450) : z]));
     });
-    const fit = this.fitProjection(projected.flat(), width, height, width > 600 ? 74 : 55);
+    const fit = this.fitOrbit(this.modelOrbit, project, width, height);
     const shadow = outer.map(([x, y]) => {
       const [screenX, screenY] = fit(project([x, y, -this.model.slab]));
       return [screenX + 5, screenY + 9];
