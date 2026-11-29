@@ -7,6 +7,8 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
   const pointHeight = $('point-height');
   const pointZero = $('point-zero');
   const pointDistance = $('point-distance');
+  const editForm = $('point-edit');
+  const editLength = $('point-edit-length');
   const pointAxis = $('point-axis');
   const wallReference = $('point-wall-reference');
   const pointSensor = new SurveyOrientation.Sensor(renderPointPanel, () => pointAxis.value);
@@ -85,11 +87,12 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
       legend = 'Nhập chiều cao thông thủy và độ dày tường để xem tường 3D.';
     }
     legend += ' · Mốc đo: ' + geometry.pointWallReferenceLabels[geometry.pointWallReference(room())];
-    const selected = wallPreview.segments.find(({ index }) => index === viewport.pointSelection);
+    const selectedIndex = viewport.pointSelection;
+    const selected = geometry.pointLeg(room(), selectedIndex);
     if (selected) {
-      const { index, length, start, end } = selected;
-      legend += ' · Đoạn ' + (index + 1) + '–' + (index + 2) + ' · Ngang ' + fmt(length) + ' mm · Chênh cao ' +
-        fmt(end[2] - start[2]) + ' mm';
+      const { length, vector } = selected;
+      legend += ' · Đoạn ' + (selectedIndex + 1) + '–' + (selectedIndex + 2) + ' · Dài ' + fmt(length) + ' mm · Chênh cao ' +
+        fmt(vector[2]) + ' mm';
     }
     if (draftPreview) legend += ' · Ô cửa xem trước';
     if (wallPreview.issues.size) legend += ' · ' + wallPreview.issues.size + ' ô cửa cần kiểm tra';
@@ -99,7 +102,7 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
 
   function refreshWalls() {
     wallPreview = geometry.buildPointWalls(room());
-    if (!wallPreview.segments.some(({ index }) => index === viewport.pointSelection)) viewport.pointSelection = undefined;
+    if (!geometry.pointLeg(room(), viewport.pointSelection)) clearSegmentEditor();
     draftPreview = undefined;
     renderPointPanel();
     onWallsChanged(wallPreview);
@@ -107,10 +110,72 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
   }
 
   function selectSegment(index) {
+    const leg = geometry.pointLeg(room(), index);
+    if (!leg) return;
+    const changed = viewport.pointSelection !== index;
     viewport.pointSelection = index;
+    editForm.hidden = false;
+    if (changed) {
+      editLength.value = String(Number(leg.length.toFixed(2)));
+      showEditError('');
+      $('point-edit-title').textContent = 'Sửa đoạn ' + (index + 1) + '–' + (index + 2);
+      $('point-edit-note').textContent = index < room().points.length - 2 ?
+        'Các đoạn phía sau dịch theo điểm cuối mới và giữ nguyên số đo.' : 'Chiều dài tính dọc theo đoạn đo.';
+      pendingPointZero = false;
+    }
     renderPreviewLegend();
-    viewport.draw();
+    renderPointPanel();
+    editForm.scrollIntoView({ block: 'nearest' });
   }
+
+  function showEditError(message) {
+    const status = $('point-edit-status');
+    status.textContent = message;
+    status.hidden = !message;
+    if (message) editLength.setAttribute('aria-invalid', 'true');
+    else editLength.removeAttribute('aria-invalid');
+  }
+
+  function clearSegmentEditor() {
+    if (editForm.hidden) return;
+    editForm.hidden = true;
+    viewport.pointSelection = undefined;
+    showEditError('');
+  }
+
+  function closeSegmentEditor() {
+    if (editForm.hidden) return;
+    clearSegmentEditor();
+    renderPreviewLegend();
+    renderPointPanel();
+  }
+
+  editLength.oninput = () => showEditError('');
+  $('point-edit-close').onclick = () => {
+    closeSegmentEditor();
+    $(pointReference ? 'point-measure' : 'point-calibration').scrollIntoView({ block: 'nearest' });
+  };
+  editForm.onsubmit = event => {
+    event.preventDefault();
+    if (editForm.hidden) return;
+    const active = room();
+    const index = viewport.pointSelection;
+    const length = geometry.parseDistance(editLength.value);
+    const leg = geometry.pointLeg(active, index);
+    if (leg && Math.abs(length - leg.length) < 0.005) return toast('Chiều dài đoạn đã được ghi.');
+    const resized = geometry.resizePointLeg(active, index, length);
+    if (resized.error) return showEditError(resized.error);
+    const stairs = SurveyStairs.moveSurveyStairs(active, resized.changes.points, index);
+    if (stairs.error) return showEditError(stairs.error);
+    Object.assign(active, resized.changes, stairs.changes);
+    heldPointRay = undefined;
+    pointDistance.value = '';
+    resetManualAngles();
+    const saved = persist();
+    editLength.value = String(Number(geometry.pointLeg(active, index).length.toFixed(2)));
+    refreshWalls();
+    if (saved) toast('Đã cập nhật đoạn ' + (index + 1) + '–' + (index + 2) + '.');
+  };
 
   function setOpeningDraft(opening, index) {
     if (pointPanel.hidden || !opening && !draftPreview) return;
@@ -159,7 +224,8 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
     const ray = heldPointRay ?? liveRay;
     const full = points.length >= pointLimit;
     const readyToMeasure = manual ? !!liveRay : !!heldPointRay;
-    const canSave = readyToMeasure && !full && Number.isFinite(geometry.parseDistance(pointDistance.value));
+    const editing = !editForm.hidden;
+    const canSave = !editing && readyToMeasure && !full && Number.isFinite(geometry.parseDistance(pointDistance.value));
     const disableSensor = station?.simulated === true || !!heldPointRay ||
       (pointDirectionMode === 'sensor' && (pointSensor.waiting || !!aim?.ray));
     $('point-sensor').disabled = disableSensor;
@@ -178,8 +244,8 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
         preset.setAttribute('aria-pressed', String(angle === Number(preset.dataset.angle)));
       }
     }
-    $('point-calibration').hidden = !!pointReference;
-    $('point-measure').hidden = !pointReference;
+    $('point-calibration').hidden = editing || !!pointReference;
+    $('point-measure').hidden = editing || !pointReference;
     $('point-height-field').hidden = points.length > 0;
     pointZero.disabled = !origin;
     const zeroLabel = pendingPointZero ? 'Hủy đặt mốc' : 'Đặt mốc 0°';
@@ -189,7 +255,7 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
     pointDistance.disabled = (!manual && !heldPointRay) || full;
     $('point-save').disabled = !canSave;
     const segments = pointPathStart === undefined ? 0 : points.length - 1 - pointPathStart;
-    $('point-undo').hidden = segments === 0;
+    $('point-undo').hidden = editing || segments === 0;
     const from = segments + 1;
     const nextLeg = 'Đo từ điểm ' + from + ' đến điểm ' + (from + 1);
     if ($('point-leg').textContent !== nextLeg) $('point-leg').textContent = nextLeg;
@@ -205,7 +271,8 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
     let status;
     const usingTop = pointAxis.value === 'top';
     const alignAim = usingTop ? 'Giữ iPhone nằm ngang, màn hình hướng lên.' : 'Cầm iPhone đứng, hướng camera sau nhìn ngang.';
-    if (heldPointRay) status = 'Nhập chiều dài đoạn vừa ngắm.';
+    if (editing) status = 'Đang sửa chiều dài đoạn đã chọn.';
+    else if (heldPointRay) status = 'Nhập chiều dài đoạn vừa ngắm.';
     else if (manual && !pointReference) status = origin ?
       'Chọn hướng thẳng làm 0° cho đường đo rồi bấm Đặt mốc 0°.' : 'Nhập cao độ điểm đầu.';
     else if (manual && !aim.ray) status = 'Nhập góc rẽ từ 0° đến 180° và góc ngẩng/cúi từ 0° đến 90°.';
@@ -227,7 +294,7 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
     else status = (last ? 'Chuyển thước tới điểm vừa ghi. ' : 'Đặt thước tại điểm xuất phát. ') +
       (usingTop ? 'Chĩa đầu iPhone theo tia laser rồi bấm Giữ hướng.' : 'Hướng camera sau theo tia laser rồi bấm Giữ hướng.');
     if ($('point-status').textContent !== status) $('point-status').textContent = status;
-    viewport.setPointSurvey(points, origin, ray, pointPathStart, draftPreview ?? wallPreview);
+    viewport.setPointSurvey(points, origin, editing ? undefined : ray, pointPathStart, draftPreview ?? wallPreview);
   }
 
   function resetPointAim() {
@@ -252,7 +319,7 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
     resetPointAim();
     wallPreview = undefined;
     draftPreview = undefined;
-    viewport.pointSelection = undefined;
+    clearSegmentEditor();
     viewport.setPointSurvey();
     switchView(pointViewBefore);
   }
@@ -345,7 +412,7 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
 
   $('point-form').onsubmit = event => {
     event.preventDefault();
-    if ($('point-save').disabled) return;
+    if (!editForm.hidden || $('point-save').disabled) return;
     const active = room();
     const distance = geometry.parseDistance(pointDistance.value);
     const points = active.points ?? [];
@@ -387,5 +454,5 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
     renderPointPanel();
   });
 
-  return { open: openPointPanel, close: closePointPanel, refreshWalls, renderPreviewLegend, setOpeningDraft, selectSegment };
+  return { open: openPointPanel, close: closePointPanel, refreshWalls, renderPreviewLegend, setOpeningDraft, selectSegment, closeSegmentEditor };
 }

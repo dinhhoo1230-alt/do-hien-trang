@@ -269,6 +269,64 @@ const SurveyGeometry = (() => {
     return segments;
   }
 
+  function pointLeg({ points = [], pointPathStart }, index) {
+    if (pointPathStart === undefined || !Number.isInteger(index) || index < pointPathStart || index >= points.length - 1) return;
+    const start = points[index];
+    const end = points[index + 1];
+    const vector = end.map((value, axis) => value - start[axis]);
+    const length = Math.hypot(...vector);
+    if (length > 0) return { start, end, vector, length };
+  }
+
+  function resizePointLeg(room, index, length) {
+    const leg = pointLeg(room, index);
+    if (!leg) return { error: 'Đoạn đã chọn không còn trên đường đo.' };
+    if (!validPointCoordinate(length) || length < MIN_EDGE) return { error: 'Nhập chiều dài hợp lệ từ 1 mm.' };
+    const end = leg.vector.map((component, axis) => Math.round((leg.start[axis] + component * length / leg.length) * 100) / 100);
+    const move = end.map((coordinate, axis) => coordinate - leg.end[axis]);
+    const points = room.points.map((point, i) => {
+      if (i <= index) return point;
+      return i === index + 1 ? end : point.map((coordinate, axis) => coordinate + move[axis]);
+    });
+    if (!points.every(validPoint)) return { error: 'Chiều dài mới đưa điểm ra ngoài phạm vi tọa độ.' };
+
+    const changes = { points };
+    const previousWalls = new Map(pointSegments(room).map(wall => [wall.index, wall]));
+    const nextWalls = new Map(pointSegments({ ...room, points }).map(wall => [wall.index, wall]));
+    const movedWall = reference => reference && reference.wall >= index && openingOnSegment(reference, previousWalls.get(reference.wall))
+      ? nextWalls.get(reference.wall) : undefined;
+
+    if (room.pointOpenings?.length) {
+      const rebased = room.pointOpenings.map(opening => {
+        const wall = movedWall(opening);
+        if (!wall) return opening;
+        const offset = opening.wall === index && opening.anchor === 'end' ?
+          opening.offset + wall.length - previousWalls.get(opening.wall).length : opening.offset;
+        return { ...opening, offset, start: wall.start, end: wall.end };
+      });
+      const height = parseDistance(room.height);
+      if (!validPointOpenings(rebased)) return { error: 'Chiều dài mới đưa kích thước ô cửa ra ngoài phạm vi lưu.' };
+      for (const [i, opening] of room.pointOpenings.entries()) {
+        const previous = previousWalls.get(opening.wall);
+        if (opening.wall < index || !openingOnSegment(opening, previous)) continue;
+        const current = rebased[i];
+        const wall = nextWalls.get(opening.wall);
+        if (!wall || current.offset < 0 || (!pointOpeningError(opening, previous, height, room.pointOpenings) &&
+            pointOpeningError(current, wall, height, rebased))) {
+          return { error: 'Chiều dài mới không còn phù hợp với ô cửa ' + (i + 1) + '. Kiểm tra vị trí ô cửa trước.' };
+        }
+      }
+      changes.pointOpenings = rebased;
+    }
+    if (room.openingDrafts?.length) {
+      changes.openingDrafts = room.openingDrafts.map(draft => {
+        const wall = movedWall(draft.wall);
+        return wall ? { ...draft, wall: { wall: wall.index, start: wall.start, end: wall.end } } : draft;
+      });
+    }
+    return { changes };
+  }
+
   function openingOnSegment(opening, segment) {
     return segment && opening.wall === segment.index && segment.start.every((value, axis) => value === opening.start[axis]) &&
       segment.end.every((value, axis) => value === opening.end[axis]);
@@ -415,7 +473,7 @@ const SurveyGeometry = (() => {
   return {
     build, buildMeasured, buildPointWalls, pointExportModel, outline, collada, parseDistance, parseNumber, edgeMeasurement,
     pointLimit, openingLimit, validPointCoordinate, pointPathError, validPointOpenings, pointSegments, openingOnSegment, pointOpeningError,
-    pointWallReference, validPointWallReference, pointWallCenterOffset, pointWallReferenceLabels
+    pointWallReference, validPointWallReference, pointWallCenterOffset, pointWallReferenceLabels, pointLeg, resizePointLeg
   };
 })();
 

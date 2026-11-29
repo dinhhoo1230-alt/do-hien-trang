@@ -132,6 +132,11 @@ class SurveyViewport {
     return this.findFace(clientX, clientY) ?? this.findWall(this.pointWallScreens, clientX, clientY);
   }
 
+  findPointLeg(clientX, clientY) {
+    if (this.mode !== 'points') return;
+    return this.findFace(clientX, clientY) ?? this.findWall(this.pointLegScreens, clientX, clientY);
+  }
+
   findOutlineEdge(clientX, clientY) {
     if (this.mode === 'points') return;
     return this.findFace(clientX, clientY) ?? this.findWall(this.outlineEdgeScreens, clientX, clientY);
@@ -213,6 +218,7 @@ class SurveyViewport {
     const height = canvas.clientHeight;
     this.outlineEdgeScreens = [];
     this.pointWallScreens = [];
+    this.pointLegScreens = [];
     this.pickFaces = [];
     if (!width || !height) return;
     const density = Math.min(window.devicePixelRatio || 1, 2);
@@ -526,7 +532,12 @@ class SurveyViewport {
     this.pointWallScreens = (preview?.segments ?? []).map(({ index }) => ({
       index, start: fit(projected[index]), end: fit(projected[index + 1])
     }));
-    const selected = this.pointWallScreens.find(({ index }) => index === (this.openingSelection ?? this.pointSelection));
+    if (pathStart !== undefined) {
+      this.pointLegScreens = projected.slice(pathStart, -1).map((start, i) => ({
+        index: pathStart + i, start: fit(start), end: fit(projected[pathStart + i + 1])
+      }));
+    }
+    const selected = this.pointLegScreens.find(({ index }) => index === (this.openingSelection ?? this.pointSelection));
     if (selected) {
       this.path([selected.start, selected.end], false);
       ctx.strokeStyle = '#4833a9';

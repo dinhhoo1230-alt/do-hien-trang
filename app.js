@@ -381,7 +381,7 @@
   viewport.canvas.addEventListener('survey-pick', ({ detail: { clientX, clientY } }) => {
     if (!$('stair-panel').hidden || !$('opening-panel').hidden) return;
     if (viewport.mode === 'points') {
-      const index = viewport.findPointWall(clientX, clientY);
+      const index = viewport.findPointLeg(clientX, clientY);
       if (index !== undefined) pointTool.selectSegment(index);
       return;
     }
@@ -407,7 +407,7 @@
     $('view-3d').setAttribute('aria-pressed', String(!topDown));
     $('cut-control').hidden = mode !== '3d';
     $('room-stats').hidden = points;
-    const pickHint = points ? 'Chạm đoạn đo' : 'Chạm cạnh để sửa số đo';
+    const pickHint = points ? 'Chạm đoạn đã ghi để sửa' : 'Chạm cạnh để sửa số đo';
     $('view-hint').textContent = topDown ? pickHint : pickHint + ' · Kéo để xoay';
     const toggle = $('point-view-toggle');
     toggle.hidden = !points;
@@ -454,7 +454,11 @@
   const measurementTool = createSurveyMeasurementTool({ $, room, fieldNames, fmt, refreshMeasurements });
   const windowTool = createSurveyWindowTool({ $, room, viewport, fmt, switchPointView, toast,
     persist, isPersisted: () => !saveFailed,
-    beforeOpen: () => stairTool.close(true),
+    beforeOpen: () => {
+      if (!stairTool.close(true)) return false;
+      pointTool.closeSegmentEditor();
+      return true;
+    },
     onDraft: (opening, index) => pointTool.setOpeningDraft(opening, index),
     onSave: () => {
       const saved = persist();
@@ -495,6 +499,7 @@
     },
     beforeOpen: () => {
       windowTool.close();
+      pointTool.closeSegmentEditor();
       return true;
     },
     onChange: refreshStairs,

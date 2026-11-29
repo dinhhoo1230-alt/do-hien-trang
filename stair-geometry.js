@@ -90,6 +90,41 @@ const SurveyStairs = (() => {
     };
   }
 
+  function moveSurveyStairs(room, points, edge) {
+    if (!room.stairs?.length) return { changes: {} };
+    const previous = references(room, 'survey');
+    const next = references({ ...room, points }, 'survey');
+    const stairs = [];
+    for (const [index, stair] of room.stairs.entries()) {
+      const place = stair.placement;
+      let placement = place;
+      if (place?.source === 'survey' && place.mode === 'wall' && place.edge >= edge) {
+        const before = previous.walls.find(wall => wall.index === place.edge);
+        if (before && same(before.start, place.start) && same(before.end, place.end)) {
+          const after = next.walls.find(wall => wall.index === place.edge);
+          if (after) {
+            const offset = place.edge === edge && place.anchor === 'end' ? place.offset + after.length - before.length : place.offset;
+            placement = { ...place, start: after.start, end: after.end, offset: Math.max(0, offset) };
+            if (offset < -epsilon) placement = null;
+          } else {
+            placement = null;
+          }
+        }
+      } else if (place?.source === 'survey' && place.mode === 'points' && (place.first > edge || place.last > edge)) {
+        const start = room.points[place.first];
+        const end = room.points[place.last];
+        if (start && end && same(xy(start), place.start) && same(xy(end), place.end)) {
+          placement = { ...place, start: xy(points[place.first]), end: xy(points[place.last]) };
+        }
+      }
+      if (placement !== place && (!placement || !validPlacement(placement))) {
+        return { error: 'Chiều dài mới không còn phù hợp với vị trí cầu thang ' + (index + 1) + '.' };
+      }
+      stairs.push(placement === place ? stair : { ...stair, placement });
+    }
+    return { changes: { stairs } };
+  }
+
   function dimensions(stair) {
     const { steps, width } = stair;
     const rises = steps.map(step => step.rise);
@@ -177,7 +212,7 @@ const SurveyStairs = (() => {
     return { ...base, meshes: [...base.meshes, ...stairModel.meshes] };
   }
 
-  return { validStairs, validStair, references, placementGeometry, dimensions, section, layout, exportModel, stairLimit, stepLimit };
+  return { validStairs, validStair, references, placementGeometry, dimensions, section, layout, exportModel, stairLimit, stepLimit, moveSurveyStairs };
 })();
 
 if (typeof module !== 'undefined') module.exports = SurveyStairs;

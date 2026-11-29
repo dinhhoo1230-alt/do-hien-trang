@@ -263,6 +263,18 @@
               <button class="button primary" id="survey-record-edge" type="submit">Ghi cạnh</button>
             </div>
           </form>
+          <form class="point-panel point-edit" id="point-edit" aria-labelledby="point-edit-title" hidden novalidate>
+            <div class="opening-head">
+              <h2 id="point-edit-title">Sửa đoạn đo</h2>
+              <button class="text-button" id="point-edit-close" type="button">Đo đoạn mới</button>
+            </div>
+            <div class="point-row">
+              <label>Chiều dài đo (mm)<input id="point-edit-length" inputmode="decimal" maxlength="32" enterkeyhint="done" aria-describedby="point-edit-note point-edit-status"></label>
+              <button class="button primary" id="point-edit-save" type="submit">Cập nhật đoạn</button>
+            </div>
+            <p id="point-edit-note"></p>
+            <p id="point-edit-status" class="opening-error" role="status" hidden></p>
+          </form>
           <div class="preview-stage" id="preview-stage">
             <canvas id="viewport" role="img" aria-label="Bản xem trước hình học của không gian"></canvas>
             <button class="button point-view-toggle" id="point-view-toggle" type="button" hidden>Nhìn từ trên</button>
