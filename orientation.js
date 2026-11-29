@@ -4,7 +4,6 @@ const SurveyOrientation = (() => {
   const degrees = Math.PI / 180;
   const normalize = angle => (angle % 360 + 360) % 360;
   const signedAngle = angle => normalize(angle + 180) - 180;
-  const planAngle = (heading, reference = 0) => normalize(reference - heading);
   const elevation = up => Math.asin(Math.max(-1, Math.min(1, up))) / degrees;
 
   function direction(yaw, pitch) {
@@ -36,36 +35,19 @@ const SurveyOrientation = (() => {
     return { yaw, pitch: elevation(z) };
   }
 
-  function read(event) {
-    const { alpha, beta, gamma, webkitCompassHeading, webkitCompassAccuracy } = event;
-    if (![beta, gamma].every(Number.isFinite)) return;
-    const level = Math.cos(beta * degrees) * Math.cos(gamma * degrees) >= Math.cos(25 * degrees);
-    if (Number.isFinite(webkitCompassHeading) && webkitCompassHeading >= 0 &&
-        !(Number.isFinite(webkitCompassAccuracy) && webkitCompassAccuracy < 0)) {
-      return { source: 'compass', angle: normalize(webkitCompassHeading), level, accuracy: webkitCompassAccuracy };
-    }
-    if (!Number.isFinite(alpha)) return;
-    const source = event.absolute || event.type === 'deviceorientationabsolute' ? 'absolute' : 'relative';
-    // Near horizontal, the standard alpha increases in the opposite direction to a compass bearing.
-    return { source, angle: normalize(-alpha), level };
-  }
-
   class Sensor {
-    constructor(onChange, readSample = read) {
+    constructor(onChange, getAxis) {
       this.onChange = onChange;
-      this.requestAbsolute = readSample === read;
       this.session = 0;
       this.receive = event => {
-        const sample = readSample(event);
+        const sample = readAim(event, getAxis());
         if (!sample) return;
-        const priority = ['relative', 'absolute', 'compass'];
-        if (this.sample && this.sample.axis === sample.axis && (this.requestAbsolute || this.sample.level) &&
-            priority.indexOf(sample.source) < priority.indexOf(this.sample.source)) return;
+        if (this.sample?.source === 'absolute' && this.sample.axis === sample.axis &&
+            this.sample.level && sample.source === 'relative') return;
         const now = performance.now();
         const reference = this.stableSample;
-        const moved = reference?.level && sample.level && (sample.ray
-          ? sample.ray.reduce((dot, value, index) => dot + value * reference.ray[index], 0) < Math.cos(1.5 * degrees)
-          : Math.abs(signedAngle(sample.angle - reference.angle)) > 1.5);
+        const moved = reference?.level && sample.level &&
+          sample.ray.reduce((dot, value, index) => dot + value * reference.ray[index], 0) < Math.cos(1.5 * degrees);
         if (!this.sample || this.sample.source !== sample.source || this.sample.axis !== sample.axis ||
             !sample.level || !this.sample.level || moved) {
           this.stableSample = sample;
@@ -103,9 +85,7 @@ const SurveyOrientation = (() => {
           this.waiting = true;
           this.status = 'Đang chờ bạn cấp quyền cảm biến…';
           this.onChange();
-          const permission = this.requestAbsolute
-            ? await orientation.requestPermission(true)
-            : await orientation.requestPermission();
+          const permission = await orientation.requestPermission();
           if (session !== this.session) return;
           this.requestingPermission = false;
           if (permission !== 'granted') throw new Error('Chưa có quyền cảm biến hướng.');
@@ -133,5 +113,5 @@ const SurveyOrientation = (() => {
     }
   }
 
-  return { Sensor, normalize, planAngle, direction, readAim, aimInRoom, aimAngles };
+  return { Sensor, normalize, direction, aimInRoom, aimAngles };
 })();

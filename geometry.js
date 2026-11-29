@@ -4,6 +4,10 @@ const SurveyGeometry = (() => {
   const EPSILON = 0.00001;
   const MAX_DISTANCE = 10000000;
   const MIN_EDGE = 1;
+  const pointLimit = 2000;
+  const openingLimit = 100;
+  const validPointCoordinate = value => Number.isFinite(value) && Math.abs(value) <= MAX_DISTANCE;
+  const validPoint = point => Array.isArray(point) && point.length === 3 && point.every(validPointCoordinate);
   const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
   const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const nextIndex = (i, points) => (i + 1) % points.length;
@@ -57,6 +61,19 @@ const SurveyGeometry = (() => {
     return Math.abs(signedArea(points)) >= 1;
   }
 
+  function traceEdges(edges) {
+    const points = [[0, 0]];
+    for (const [index, edge] of edges.entries()) {
+      const length = parseDistance(edge.length);
+      const heading = index === 0 ? 0 : parseNumber(edge.heading);
+      if (!Number.isFinite(length) || !Number.isFinite(heading) || Math.abs(heading) > 360) break;
+      const [x, y] = points.at(-1);
+      const radians = heading * Math.PI / 180;
+      points.push([x + length * Math.cos(radians), y + length * Math.sin(radians)]);
+    }
+    return points;
+  }
+
   function outline(room) {
     if (room.shape === 'rectangle') {
       const length = parseDistance(room.length);
@@ -66,21 +83,14 @@ const SurveyGeometry = (() => {
       }
       return { points: [[0, 0], [length, 0], [length, width], [0, width]] };
     }
-    const points = [[0, 0]];
     const tolerance = parseNumber(room.tolerance);
     if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance > 500) {
-      return { error: 'Dung sai khép kín phải nằm trong khoảng 0–500 mm.', points };
+      return { error: 'Dung sai khép kín phải nằm trong khoảng 0–500 mm.', points: [[0, 0]] };
     }
-    if (room.edges.length < 3) return { error: 'Đường bao cần ít nhất 3 cạnh.', points };
-    for (const [index, edge] of room.edges.entries()) {
-      const length = parseDistance(edge.length);
-      const heading = index === 0 ? 0 : parseNumber(edge.heading);
-      if (!Number.isFinite(length) || !Number.isFinite(heading) || Math.abs(heading) > 360) {
-        return { error: 'Nhập độ dài và hướng hợp lệ cho tất cả các cạnh.', points };
-      }
-      const [x, y] = points.at(-1);
-      const radians = heading * Math.PI / 180;
-      points.push([x + length * Math.cos(radians), y + length * Math.sin(radians)]);
+    if (room.edges.length < 3) return { error: 'Đường bao cần ít nhất 3 cạnh.', points: [[0, 0]] };
+    const points = traceEdges(room.edges);
+    if (points.length !== room.edges.length + 1) {
+      return { error: 'Nhập độ dài và hướng hợp lệ cho tất cả các cạnh.', points };
     }
     const gap = distance(points[0], points.at(-1));
     if (gap > tolerance + EPSILON) {
@@ -175,6 +185,178 @@ const SurveyGeometry = (() => {
     }
   }
 
+  function buildMeasured(room) {
+    if (room.shape === 'rectangle') return build(room);
+    const points = traceEdges(room.edges);
+    const count = points.length - 1;
+    if (!count) return { error: 'Nhập độ dài Cạnh 1 để xác định điểm bắt đầu.' };
+
+    const complete = count === room.edges.length;
+    const gap = complete ? distance(points[0], points.at(-1)) : undefined;
+    const ring = points.slice(0, -1);
+    if (gap <= EPSILON && validOutline(ring)) {
+      const closed = build(room, { points: signedArea(ring) > 0 ? ring : ring.reverse() });
+      if (!closed.error) return closed;
+    }
+
+    const height = parseDistance(room.height);
+    const thickness = parseDistance(room.wall);
+    const linesOnly = !Number.isFinite(height) || !Number.isFinite(thickness);
+    const outward = signedArea(points) < 0 ? -1 : 1;
+    const meshes = points.slice(0, -1).map((start, index) => {
+      const end = points[index + 1];
+      if (linesOnly) {
+        return { name: 'Cạnh ' + (index + 1), vertices: [[...start, 0], [...end, 0]], solidFaces: [] };
+      }
+      const length = distance(start, end);
+      const dx = (end[1] - start[1]) / length * thickness * outward;
+      const dy = (start[0] - end[0]) / length * thickness * outward;
+      const footprint = [start, [start[0] + dx, start[1] + dy], [end[0] + dx, end[1] + dy], end];
+      return prism('Tường ' + (index + 1), 'wall', outward > 0 ? footprint : footprint.reverse(), 0, height);
+    });
+    return { meshes, gap, linesOnly, firstMissingEdge: complete ? undefined : count + 1, needsFloorBoundary: true };
+  }
+
+  function pointPathError({ points, pointPathStart }) {
+    if (points !== undefined && (!Array.isArray(points) || points.length > pointLimit || !points.every(validPoint))) {
+      return 'Tệp chứa điểm 3D không hợp lệ.';
+    }
+    if (pointPathStart !== undefined && (!Number.isInteger(pointPathStart) ||
+        pointPathStart < 0 || pointPathStart >= (points?.length ?? 0))) {
+      return 'Tệp chứa đường đo nối điểm không hợp lệ.';
+    }
+  }
+
+  function validPointOpenings(openings) {
+    return openings === undefined || Array.isArray(openings) && openings.length <= openingLimit && openings.every(opening =>
+      opening && Number.isInteger(opening.wall) && opening.wall >= 0 && opening.wall < pointLimit - 1 &&
+      validPoint(opening.start) && validPoint(opening.end) && ['start', 'end'].includes(opening.anchor) &&
+      ['offset', 'sill', 'width', 'height'].every(key => Number.isFinite(opening[key]) && opening[key] >= 0 &&
+        opening[key] <= 2 * MAX_DISTANCE * Math.SQRT2));
+  }
+
+  function pointSegments({ points = [], pointPathStart }) {
+    const segments = [];
+    if (pointPathStart === undefined) return segments;
+    for (let index = pointPathStart; index < points.length - 1; index++) {
+      const start = points[index];
+      const end = points[index + 1];
+      const length = distance(start, end);
+      if (length >= MIN_EDGE) segments.push({ index, start, end, length });
+    }
+    return segments;
+  }
+
+  function openingOnSegment(opening, segment) {
+    return segment && opening.wall === segment.index && segment.start.every((value, axis) => value === opening.start[axis]) &&
+      segment.end.every((value, axis) => value === opening.end[axis]);
+  }
+
+  function openingBoundsError(opening, segment, height) {
+    if (!openingOnSegment(opening, segment)) return 'Đoạn tường đã thay đổi. Chọn lại tường cho ô cửa.';
+    if (!Number.isFinite(height)) return 'Nhập chiều cao thông thủy trong Thông số đo.';
+    if (opening.width < MIN_EDGE || opening.height < MIN_EDGE) return 'Nhập chiều rộng và chiều cao ô chờ từ 1 mm.';
+    if (opening.offset <= EPSILON || opening.offset + opening.width >= segment.length - EPSILON) {
+      return 'Chừa phần tường ở cả hai bên ô cửa. Kiểm tra khoảng cách từ mốc và chiều rộng.';
+    }
+    if (opening.sill <= EPSILON || opening.sill + opening.height >= height - EPSILON) {
+      return 'Chừa phần tường ở trên và dưới ô cửa. Kiểm tra cao độ đáy và chiều cao ô chờ.';
+    }
+  }
+
+  function pointOpeningError(opening, segment, height, others) {
+    return openingBoundsError(opening, segment, height) || (others.some(other =>
+      other !== opening && !openingBoundsError(other, segment, height) &&
+      opening.offset <= other.offset + other.width + EPSILON && other.offset <= opening.offset + opening.width + EPSILON &&
+      opening.sill <= other.sill + other.height + EPSILON && other.sill <= opening.sill + opening.height + EPSILON)
+      ? 'Ô cửa chạm hoặc chồng lên ô cửa khác trên tường này.' : undefined);
+  }
+
+  function wallWithOpenings(name, length, height, openings, position, thickness) {
+    const axis = (size, start, span) => [...new Set([0, size, ...openings.flatMap(opening =>
+      [opening[start], opening[start] + opening[span]])])].sort((a, b) => a - b);
+    const xs = axis(length, 'offset', 'width');
+    const zs = axis(height, 'sill', 'height');
+    const cells = Array.from({ length: xs.length - 1 }, () => new Uint8Array(zs.length - 1).fill(1));
+    for (const { offset, sill, width, height: openingHeight } of openings) {
+      const lastX = xs.indexOf(offset + width);
+      const firstZ = zs.indexOf(sill);
+      const lastZ = zs.indexOf(sill + openingHeight);
+      for (let i = xs.indexOf(offset); i < lastX; i++) cells[i].fill(0, firstZ, lastZ);
+    }
+
+    const vertices = [];
+    const indices = new Map();
+    const faces = [];
+    function vertex(x, z, side) {
+      const key = (x * zs.length + z) * 2 + side;
+      if (!indices.has(key)) {
+        indices.set(key, vertices.length);
+        vertices.push(position(xs[x], (side - 0.5) * thickness, zs[z]));
+      }
+      return indices.get(key);
+    }
+    for (let x = 0; x < cells.length; x++) {
+      for (let z = 0; z < cells[x].length; z++) {
+        if (!cells[x][z]) continue;
+        const corners = [[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]];
+        const front = corners.map(([i, j]) => vertex(i, j, 0));
+        const rear = corners.map(([i, j]) => vertex(i, j, 1));
+        faces.push(front, [...rear].reverse());
+        // Close exposed cell edges around the perimeter and through the openings.
+        const neighbors = [cells[x][z - 1], cells[x + 1]?.[z], cells[x][z + 1], cells[x - 1]?.[z]];
+        neighbors.forEach((solid, edge) => {
+          const next = (edge + 1) % 4;
+          if (!solid) faces.push([front[next], front[edge], rear[edge], rear[next]]);
+        });
+      }
+    }
+    return { name, kind: 'wall', vertices, solidFaces: faces, faces, tiled: true };
+  }
+
+  function buildPointWalls(room) {
+    const { pointPathStart, pointOpenings = [] } = room;
+    const height = parseDistance(room.height);
+    const thickness = parseDistance(room.wall);
+    const segments = pointSegments(room);
+    const issues = new Map();
+    const walls = new Map(segments.map(segment => [segment.index, segment]));
+    const openings = new Map();
+    for (const [index, opening] of pointOpenings.entries()) {
+      const error = pointOpeningError(opening, walls.get(opening.wall), height, pointOpenings);
+      if (error) issues.set(index, error);
+      else {
+        if (!openings.has(opening.wall)) openings.set(opening.wall, []);
+        openings.get(opening.wall).push(opening);
+      }
+    }
+    const preview = { meshes: [], height, thickness, segments, openings, issues };
+    if (!Number.isFinite(height) || !Number.isFinite(thickness)) {
+      return { ...preview, needsDimensions: segments.length > 0 };
+    }
+    for (const segment of segments) {
+      const { index, start: [x, y], end: [endX, endY], length } = segment;
+      const ux = (endX - x) / length;
+      const uy = (endY - y) / length;
+      const position = (along, across, z) => [x + along * ux - across * uy, y + along * uy + across * ux, z];
+      const name = 'Tường ' + (index - pointPathStart + 1);
+      const holes = openings.get(index);
+      const half = thickness / 2;
+      preview.meshes.push(holes?.length ? wallWithOpenings(name, length, height, holes, position, thickness) :
+        prism(name, 'wall', [position(0, half), position(0, -half), position(length, -half), position(length, half)]
+          .map(point => point.slice(0, 2)), 0, height));
+    }
+    return preview;
+  }
+
+  function pointExportModel(room) {
+    const preview = buildPointWalls(room);
+    if (preview.issues.size) return { error: 'Kiểm tra lại các ô cửa đã đánh dấu trước khi xuất tường đo nối điểm.' };
+    if (preview.needsDimensions) return { error: 'Nhập chiều cao thông thủy và độ dày tường để xuất.' };
+    if (!preview.meshes.length) return { error: 'Ghi ít nhất một đoạn tường để xuất.' };
+    return preview;
+  }
+
   function escapeXml(value) {
     return String(value).replace(/[<>&"']/g, character =>
       ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[character]);
@@ -205,7 +387,10 @@ const SurveyGeometry = (() => {
       '">' + nodes.join('\n') + '</node></visual_scene></library_visual_scenes><scene><instance_visual_scene url="#survey"/></scene>\n</COLLADA>\n';
   }
 
-  return { build, outline, collada, parseDistance, parseNumber };
+  return {
+    build, buildMeasured, buildPointWalls, pointExportModel, outline, collada, parseDistance, parseNumber,
+    pointLimit, openingLimit, validPointCoordinate, pointPathError, validPointOpenings, pointSegments, openingOnSegment, pointOpeningError
+  };
 })();
 
 if (typeof module !== 'undefined') module.exports = SurveyGeometry;

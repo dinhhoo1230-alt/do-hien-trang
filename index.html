@@ -7,8 +7,15 @@
   <title>Đo Hiện Trạng – Vẽ mặt bằng và dựng 3D</title>
   <link rel="stylesheet" href="styles.css">
   <script defer src="geometry.js"></script>
+  <script defer src="stair-geometry.js"></script>
   <script defer src="viewport.js"></script>
   <script defer src="orientation.js"></script>
+  <script defer src="project.js"></script>
+  <script defer src="point-tool.js"></script>
+  <script defer src="window-tool.js"></script>
+  <script defer src="stair-tool.js"></script>
+  <script defer src="measurement-tool.js"></script>
+  <script defer src="survey-files.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -51,44 +58,14 @@
             <button id="view-plan" aria-pressed="false">Mặt bằng</button>
             <button id="view-3d" aria-pressed="true">Mô hình 3D</button>
           </div>
-          <button class="button" id="heading-tool" aria-controls="heading-panel" aria-expanded="false">↗ Đo hướng</button>
           <button class="button" id="point-tool" aria-controls="point-panel" aria-expanded="false">Đo nối điểm</button>
+          <button class="button" id="stair-tool" type="button" aria-controls="stair-panel" aria-expanded="false">+ Cầu thang</button>
         </div>
       </div>
       <div class="workspace-panels">
         <section class="preview card" aria-label="Xem trước mô hình">
-          <section class="heading-panel" id="heading-panel" aria-label="Đo hướng bằng điện thoại" hidden>
-            <div id="heading-rectangle" hidden>
-              <p>Mỗi tường cần một ô hướng riêng. Chuyển phòng sang đường bao nhiều cạnh để đo.</p>
-              <button class="button primary" id="heading-convert">Dùng đường bao nhiều cạnh</button>
-            </div>
-            <div id="heading-controls" hidden>
-              <div class="heading-inputs">
-                <label>Cạnh cần đo<select id="heading-edge"></select></label>
-                <div class="heading-reading"><span id="heading-value-label">Mũi tên trên mặt bằng</span><strong id="heading-value">—</strong></div>
-              </div>
-              <p id="heading-status" role="status"></p>
-              <div class="heading-buttons">
-                <button class="button primary" id="heading-capture" disabled>Chốt hướng mốc</button>
-                <button class="button" id="heading-zero" disabled>Đặt 0°</button>
-                <button class="button" id="heading-sensor">Bật cảm biến</button>
-              </div>
-              <div class="heading-quick-row">
-                <div class="heading-buttons">
-                  <button class="text-button" id="heading-simulate" aria-pressed="false">Mô phỏng</button>
-                  <button class="text-button" id="heading-restore-zero" hidden>Về mốc phòng</button>
-                </div>
-                <label>Dài cạnh (mm)<input id="heading-length" inputmode="decimal" maxlength="32" enterkeyhint="done"></label>
-              </div>
-              <div class="field-grid heading-room-dimensions">
-                <label>Cao thông thủy (mm)<input id="heading-height" data-field="height" inputmode="decimal" maxlength="32" enterkeyhint="done"></label>
-                <label>Dày tường (mm)<input id="heading-wall" data-field="wall" inputmode="decimal" maxlength="32" enterkeyhint="done"></label>
-              </div>
-              <label id="heading-simulator" hidden>Góc xoay mô phỏng<input id="heading-dial" type="range" min="0" max="359" step="1" value="0"></label>
-            </div>
-          </section>
-          <section class="heading-panel" id="point-panel" aria-label="Đo nối điểm bằng điện thoại" hidden>
-            <div class="heading-buttons point-toolbar">
+          <section class="point-panel" id="point-panel" aria-label="Đo nối điểm bằng điện thoại" hidden>
+            <div class="point-toolbar">
               <button class="button" id="point-sensor">Bật cảm biến</button>
               <button class="button" id="point-manual" type="button" aria-pressed="false">Nhập góc</button>
               <button class="text-button" id="point-simulate" aria-pressed="false">Mô phỏng</button>
@@ -146,7 +123,122 @@
             </div>
             <div class="point-history">
               <p id="point-count"></p>
-              <button class="text-button" id="point-undo" hidden>Bỏ đoạn cuối</button>
+              <div class="point-history-actions">
+                <button class="button" id="opening-tool" type="button" aria-controls="opening-panel" aria-expanded="false" hidden>+ Ô cửa sổ</button>
+                <button class="text-button" id="point-undo" hidden>Bỏ đoạn cuối</button>
+              </div>
+            </div>
+          </section>
+          <section class="opening-panel" id="opening-panel" aria-labelledby="opening-title" hidden>
+            <div class="opening-head">
+              <h2 id="opening-title">Ô cửa sổ</h2>
+              <button class="text-button" id="opening-close" type="button">Đóng</button>
+            </div>
+            <div class="opening-layout">
+              <div class="opening-elevation">
+                <canvas id="opening-elevation" role="img" aria-label="Mặt đứng tường"></canvas>
+                <p class="field-note" id="opening-dimensions"></p>
+              </div>
+              <form class="opening-form" id="opening-form" novalidate>
+                <label id="opening-existing-field" hidden>Ô cửa đã lưu<select id="opening-existing"></select></label>
+                <div class="opening-wall">
+                  <label>Tường<select id="opening-wall"></select></label>
+                  <button class="text-button" type="button" id="opening-pick">Chọn trên mặt bằng</button>
+                </div>
+                <label>Mốc đo trên tường<select id="opening-anchor"></select></label>
+                <div class="field-grid">
+                  <label>Cách mốc đến mép ô (mm)<input id="opening-offset" inputmode="decimal" maxlength="32" aria-describedby="opening-error"></label>
+                  <label>Cao đáy từ sàn (mm)<input id="opening-sill" inputmode="decimal" maxlength="32" aria-describedby="opening-error"></label>
+                  <label>Rộng ô chờ (mm)<input id="opening-width" inputmode="decimal" maxlength="32" aria-describedby="opening-error"></label>
+                  <label>Cao ô chờ (mm)<input id="opening-height" inputmode="decimal" maxlength="32" aria-describedby="opening-error"></label>
+                </div>
+                <p id="opening-error" class="opening-error" role="alert" hidden></p>
+                <div class="opening-actions">
+                  <button class="button primary" id="opening-save" type="submit" disabled>Lưu ô cửa</button>
+                  <button class="button" type="button" id="opening-3d" disabled>Xem góc 3D</button>
+                  <button class="text-button danger" type="button" id="opening-delete" hidden>Xóa ô cửa</button>
+                </div>
+              </form>
+            </div>
+          </section>
+          <section class="opening-panel stair-panel" id="stair-panel" aria-labelledby="stair-title" hidden>
+            <div class="opening-head">
+              <h2 id="stair-title">Đo cầu thang</h2>
+              <button class="text-button" id="stair-close" type="button">Đóng</button>
+            </div>
+            <div class="opening-layout">
+              <div class="opening-elevation">
+                <canvas id="stair-section" role="img" aria-label="Mặt cắt cầu thang"></canvas>
+                <p class="field-note" id="stair-summary" role="status"></p>
+                <div class="opening-actions">
+                  <button class="button" type="button" id="stair-plan">Xem mặt bằng</button>
+                  <button class="button" type="button" id="stair-3d">Xem 3D</button>
+                </div>
+              </div>
+              <form class="opening-form" id="stair-form" novalidate>
+                <label id="stair-existing-field" hidden>Cầu thang đã lưu<select id="stair-existing"></select></label>
+                <div id="stair-measure">
+                  <div class="field-grid">
+                    <label>Rộng vế thang (mm)<input id="stair-width" inputmode="decimal" maxlength="32"></label>
+                    <label>Số cổ bậc<input id="stair-count" inputmode="numeric" maxlength="2" aria-describedby="stair-count-hint"></label>
+                  </div>
+                  <p class="field-note" id="stair-count-hint">Đếm cả cổ bậc bước lên sàn trên.</p>
+                  <div id="stair-step-fields" hidden>
+                    <div class="opening-wall">
+                      <label>Chọn bậc<select id="stair-step"></select></label>
+                      <button class="text-button" type="button" id="stair-next">Bậc tiếp →</button>
+                    </div>
+                    <div class="field-grid">
+                      <label>Cao cổ bậc (mm)<input id="stair-rise" inputmode="decimal" maxlength="32"></label>
+                      <label id="stair-going-field">Mũi tới mũi (mm)<input id="stair-run" inputmode="decimal" maxlength="32"></label>
+                    </div>
+                    <p class="field-note" id="stair-step-hint"></p>
+                  </div>
+                  <details class="stair-check">
+                    <summary>Đối chiếu số đo tổng</summary>
+                    <div class="field-grid">
+                      <label>Cao giữa hai sàn (mm)<input id="stair-check-rise" inputmode="decimal" maxlength="32"></label>
+                      <label>Chiều chạy ngang (mm)<input id="stair-check-run" inputmode="decimal" maxlength="32"></label>
+                    </div>
+                  </details>
+                  <div class="opening-wall">
+                    <p class="field-note" id="stair-position-label"></p>
+                    <button class="button" type="button" id="stair-place">Đặt vị trí</button>
+                  </div>
+                </div>
+                <div id="stair-placement" hidden>
+                  <label>Mặt bằng tham chiếu<select id="stair-source"><option value="outline">Đường bao không gian</option><option value="survey">Đo nối điểm</option></select></label>
+                  <label>Cách đặt<select id="stair-placement-mode"><option value="wall">Theo tường</option><option value="points">Theo hai điểm</option></select></label>
+                  <div id="stair-wall-fields">
+                    <div class="opening-wall">
+                      <label>Mặt tường<select id="stair-wall"></select></label>
+                      <button class="text-button" type="button" id="stair-pick">Chọn trên mặt bằng</button>
+                    </div>
+                    <label id="stair-side-field">Phía đặt thang khi nhìn từ đầu đến cuối tường<select id="stair-side"><option value="left">Bên trái</option><option value="right">Bên phải</option></select></label>
+                    <label>Góc làm mốc<select id="stair-anchor"></select></label>
+                    <div class="field-grid">
+                      <label>Dọc tường từ mốc (mm)<input id="stair-offset" inputmode="decimal" maxlength="32"></label>
+                      <label>Hở tường (mm)<input id="stair-gap" inputmode="decimal" maxlength="32"></label>
+                    </div>
+                    <label>Hướng đi lên<select id="stair-direction"></select></label>
+                    <p class="field-note" id="stair-wall-hint"></p>
+                  </div>
+                  <div class="field-grid" id="stair-point-fields" hidden>
+                    <label>Tim bậc đầu<select id="stair-first"></select></label>
+                    <label>Điểm chỉ hướng lên<select id="stair-last"></select></label>
+                  </div>
+                  <p class="opening-error" id="stair-place-error" role="alert" hidden></p>
+                  <div class="opening-actions">
+                    <button class="button primary" id="stair-place-apply" type="button">Xác nhận vị trí</button>
+                    <button class="text-button" id="stair-place-cancel" type="button">Hủy đặt vị trí</button>
+                  </div>
+                </div>
+                <p id="stair-error" class="opening-error" role="alert" hidden></p>
+                <div class="opening-actions" id="stair-actions">
+                  <button class="button primary" id="stair-save" type="submit" disabled>Lưu nháp</button>
+                  <button class="text-button danger" type="button" id="stair-delete" hidden>Xóa cầu thang</button>
+                </div>
+              </form>
             </div>
           </section>
           <div class="preview-stage" id="preview-stage">
@@ -213,11 +305,20 @@
     <div class="dialog-head"><h2>Xuất SketchUp</h2><button class="icon-button" data-close aria-label="Đóng">×</button></div>
     <div class="dialog-body">
       <p id="export-room"></p>
+      <label id="export-source-field" hidden>Mô hình xuất<select id="export-source">
+        <option value="outline">Sàn và tường theo thông số phòng</option>
+        <option value="points">Tường đo nối điểm và ô cửa</option>
+      </select></label>
       <div class="field-grid">
         <button class="button primary" id="download-skp">Tải SketchUp (.skp)</button>
         <button class="button" id="download-dae">Tải COLLADA (.dae)</button>
       </div>
       <p id="export-status" class="dialog-status" role="status"></p>
+      <details id="skp-link" hidden>
+        <summary>Bộ xuất SKP trên Windows</summary>
+        <label>Địa chỉ HTTPS riêng<input id="skp-address" type="url" placeholder="https://ten-may.ten-mang.ts.net" autocapitalize="none" spellcheck="false"></label>
+        <button class="button" id="skp-connect">Kiểm tra kết nối</button>
+      </details>
     </div>
   </dialog>
   <dialog id="help-dialog">
@@ -226,12 +327,12 @@
       <ol>
         <li>Thêm không gian bằng nút <strong>+</strong>. Nhập kích thước thông thủy theo mm. Bạn cũng có thể gõ đơn vị, ví dụ <strong>4,2 m</strong>.</li>
         <li>Với phòng nhiều cạnh, đi dọc chu vi và nhập từng cạnh. Lấy cạnh đầu làm hướng 0°, các hướng khác tính ngược chiều kim đồng hồ trên mặt bằng. Nhập cả cạnh cuối về điểm đầu.</li>
-        <li>Để lấy hướng bằng điện thoại, chọn <strong>Đo hướng</strong> và bật cảm biến. Cầm máy nằm ngang, hướng đầu máy từ đầu đến cuối cạnh. Nhập <strong>Dài cạnh</strong> rồi bấm <strong>Xong</strong> để chốt hướng và chuyển sang cạnh kế tiếp. Cạnh đầu là mốc 0°.</li>
-        <li>Bấm <strong>Đặt 0°</strong> để lấy hướng đang chĩa điện thoại làm mốc. Mũi tên 0° chỉ về đầu trên của máy. Khi chốt một cạnh, số đo vẫn được lưu theo mốc của cạnh đầu. Bấm <strong>Về mốc phòng</strong> để xem theo mốc cạnh đầu.</li>
         <li>Xem lại mặt bằng và kiểm tra sai số khép kín. Tường được dựng ra ngoài đường bao đo trong phòng.</li>
+        <li>Trong <strong>Đo nối điểm</strong>, chọn <strong>+ Ô cửa sổ</strong> để đặt ô chờ trên một đoạn tường đã đo. Khi xuất, chọn <strong>Tường đo nối điểm và ô cửa</strong> để xuất mô hình có lỗ mở.</li>
+        <li>Chọn <strong>+ Cầu thang</strong>, nhập chiều cao và chiều sâu từng bậc rồi chọn <strong>Đặt vị trí</strong>. Với cách <strong>Theo tường</strong>, nhập khoảng cách dọc tường từ góc mốc, khe hở và hướng đi lên. Mô hình xuất có cầu thang đã đo đủ và đã đặt vị trí trong mặt bằng được chọn.</li>
         <li>Bấm <strong>Xuất SketchUp</strong> rồi tải <strong>.skp</strong>. Nếu dùng <strong>.dae</strong>, chọn <strong>File → Import → COLLADA</strong> trong SketchUp.</li>
       </ol>
-      <p>Mỗi lần xuất gồm sàn và tường toàn chiều cao của không gian đang mở. Chế độ cắt tường chỉ áp dụng cho bản xem trước.</p>
+      <p>Mô hình theo thông số phòng gồm sàn và tường toàn chiều cao. Chế độ cắt tường chỉ áp dụng cho bản xem trước.</p>
       <p>Dùng <strong>Lưu dự phòng</strong> để giữ số đo khi chuyển máy hoặc đổi trình duyệt.</p>
     </div>
   </dialog>

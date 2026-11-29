@@ -6,13 +6,11 @@ class SurveyViewport {
     this.context = canvas.getContext('2d');
     this.mode = '3d';
     this.pointPlan = false;
-    this.planRotation = 0;
-    this.alignPlanToPhone = false;
     this.cut = true;
     this.fit();
     new ResizeObserver(() => this.draw()).observe(canvas);
     window.screen.orientation?.addEventListener('change', () => {
-      if (this.alignPlanToPhone || (this.mode === 'points' && this.pointPlan)) this.draw();
+      if (this.mode === 'points' && this.pointPlan) this.draw();
     });
     canvas.addEventListener('pointerdown', event => {
       if (this.topDown || this.drag || event.button !== 0) return;
@@ -35,7 +33,7 @@ class SurveyViewport {
     canvas.addEventListener('lostpointercapture', endDrag);
     canvas.addEventListener('pointercancel', endDrag);
     canvas.addEventListener('wheel', event => {
-      if (this.mode === 'plan' || (this.mode === '3d' && (!this.model || this.model.error))) return;
+      if (this.mode === 'plan' || (this.mode === '3d' && (!this.model || this.model.error) && !this.outlineStairs?.meshes.length)) return;
       event.preventDefault();
       this.zoomBy(event.deltaY > 0 ? 0.9 : 1.1);
     }, { passive: false });
@@ -44,8 +42,22 @@ class SurveyViewport {
   update(model, profile) {
     this.model = model;
     this.profile = profile;
-    this.modelOrbit = model?.meshes?.length ? this.orbitBounds(model.meshes.flatMap(mesh => mesh.vertices)) : undefined;
+    this.updateModelOrbit();
     this.draw();
+  }
+
+  updateModelOrbit() {
+    const meshes = [...(this.model?.meshes ?? []), ...(this.outlineStairs?.meshes ?? [])];
+    this.modelOrbit = meshes.length ? this.orbitBounds(meshes.flatMap(mesh => mesh.vertices)) : undefined;
+  }
+
+  setStairs(outline, survey) {
+    this.outlineStairs = outline;
+    this.surveyStairs = survey;
+    this.updateModelOrbit();
+    const { points, origin, ray, pathStart, preview } = this.pointSurvey ?? {};
+    this.setPointSurvey(points, origin, ray, pathStart, preview);
+    if (this.mode !== 'points') this.draw();
   }
 
   setMode(mode) {
@@ -78,36 +90,63 @@ class SurveyViewport {
     this.draw();
   }
 
-  setHeadingGuide(guide, rotation = 0, alignToPhone = false) {
-    if (this.headingGuide?.index === guide?.index && this.headingGuide?.angle === guide?.angle &&
-        this.planRotation === rotation && this.alignPlanToPhone === alignToPhone) return;
-    this.headingGuide = guide;
-    this.planRotation = rotation;
-    this.alignPlanToPhone = alignToPhone;
-    this.draw();
-  }
-
-  setPointSurvey(points = [], origin, ray, pathStart) {
+  setPointSurvey(points = [], origin, ray, pathStart, preview) {
+    const walls = preview?.meshes ?? [];
+    const stairs = this.surveyStairs?.meshes;
     const previous = this.pointSurvey;
     const last = points.at(-1);
     const sameOrigin = previous?.origin === origin || origin?.every((value, axis) => value === previous?.origin?.[axis]);
     const station = origin ?? [0, 0, 0];
-    const orbit = previous?.points === points && previous.last === last && sameOrigin
+    const orbit = previous?.points === points && previous.last === last && sameOrigin && previous.walls === walls && previous.stairs === stairs
       ? previous.orbit
-      : this.orbitBounds([...points, station, [station[0], station[1], 0]]);
-    this.pointSurvey = { points, origin, ray, pathStart, last, orbit };
+      : this.orbitBounds([...points, station, [station[0], station[1], 0], ...walls.flatMap(wall => wall.vertices),
+        ...(stairs ?? []).flatMap(stair => stair.vertices)]);
+    this.pointSurvey = { points, origin, ray, pathStart, walls, stairs, last, orbit, preview };
     if (this.mode === 'points') {
       if (this.drag) this.queueDraw();
       else this.draw();
     }
   }
 
-  get screenAngle() {
-    return window.screen.orientation?.angle ?? 0;
+  setOpeningSelection(index) {
+    if (this.openingSelection === index) return;
+    this.openingSelection = index;
+    if (this.pointPlan && this.mode === 'points') this.draw();
   }
 
-  get planScreenOffset() {
-    return this.alignPlanToPhone ? this.screenAngle - 90 : 0;
+  findPointWall(clientX, clientY) {
+    if (this.mode !== 'points' || !this.pointPlan) return;
+    return this.findWall(this.pointWallScreens, clientX, clientY);
+  }
+
+  findStairWall(source, clientX, clientY) {
+    if (source === 'survey') return this.findPointWall(clientX, clientY);
+    if (this.mode === 'plan') return this.findWall(this.outlineWallScreens, clientX, clientY);
+  }
+
+  findWall(edges, clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    let nearest = 22;
+    let match;
+    for (const { index, start: [ax, ay], end: [bx, by] } of edges ?? []) {
+      const dx = bx - ax;
+      const dy = by - ay;
+      const squared = dx * dx + dy * dy;
+      if (squared < 0.01) continue;
+      const fraction = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / squared));
+      const distance = Math.hypot(x - ax - fraction * dx, y - ay - fraction * dy);
+      if (distance < nearest) {
+        nearest = distance;
+        match = index;
+      }
+    }
+    return match;
+  }
+
+  get screenAngle() {
+    return window.screen.orientation?.angle ?? 0;
   }
 
   queueDraw() {
@@ -135,8 +174,7 @@ class SurveyViewport {
     ctx.lineJoin = 'round';
     if (this.mode === 'points') this.drawPointSurvey(width, height);
     else if (this.mode === 'plan' && this.profile?.points?.length > 1) this.drawPlan(width, height);
-    else if (this.mode === 'plan' && this.headingGuide) this.drawHeading([width / 2, height / 2]);
-    else if (this.mode === '3d' && this.model && !this.model.error) this.drawModel(width, height);
+    else if (this.mode === '3d' && this.model && (!this.model.error || this.outlineStairs?.meshes.length)) this.drawModel(width, height);
     else {
       ctx.textAlign = 'center';
       ctx.font = '600 15px "Segoe UI", sans-serif';
@@ -159,11 +197,17 @@ class SurveyViewport {
   }
 
   orbitBounds(points) {
-    const center = [0, 1, 2].map(axis => {
-      const coordinates = points.map(point => point[axis]);
-      return (Math.min(...coordinates) + Math.max(...coordinates)) / 2;
-    });
-    const radius = Math.max(1, ...points.map(([x, y, z]) => Math.hypot(x - center[0], y - center[1], z - center[2])));
+    const min = [Infinity, Infinity, Infinity];
+    const max = [-Infinity, -Infinity, -Infinity];
+    for (const point of points) {
+      for (let axis = 0; axis < 3; axis++) {
+        min[axis] = Math.min(min[axis], point[axis]);
+        max[axis] = Math.max(max[axis], point[axis]);
+      }
+    }
+    const center = min.map((value, axis) => (value + max[axis]) / 2);
+    let radius = 1;
+    for (const [x, y, z] of points) radius = Math.max(radius, Math.hypot(x - center[0], y - center[1], z - center[2]));
     return { center, radius };
   }
 
@@ -184,12 +228,10 @@ class SurveyViewport {
   drawPlan(width, height) {
     const ctx = this.context;
     const { points, error } = this.profile;
-    const rotation = (this.planRotation + this.planScreenOffset) * Math.PI / 180;
-    const cosine = Math.cos(rotation);
-    const sine = Math.sin(rotation);
-    const project = ([x, y]) => [x * cosine + y * sine, x * sine - y * cosine];
+    const project = ([x, y]) => [x, -y];
     const outer = this.model?.outer ?? points;
-    const fit = this.fitProjection(outer.map(project), width, height, width > 460 ? 78 : 52);
+    const stairPoints = this.outlineStairs?.plans.flatMap(plan => plan.footprint) ?? [];
+    const fit = this.fitProjection([...outer, ...stairPoints].map(project), width, height, width > 460 ? 78 : 52);
     const innerScreen = points.map(point => fit(project(point)));
     const outerScreen = outer.map(point => fit(project(point)));
     if (!error) {
@@ -231,32 +273,62 @@ class SurveyViewport {
       ctx.arc(x, y, 3, 0, Math.PI * 2);
       ctx.fill();
     }
-    if (this.headingGuide) {
-      const origin = (this.profile.traverse ?? points)[this.headingGuide.index];
-      this.drawHeading(origin ? fit(project(origin)) : [width / 2, height / 2]);
-    }
+    const traverse = this.profile.traverse ?? points;
+    const screen = point => fit(project(point));
+    this.outlineWallScreens = error ? [] : traverse.map((start, index) => ({
+      index, start: screen(start), end: screen(traverse[(index + 1) % traverse.length])
+    }));
+    this.drawStairPlan(this.outlineStairs, screen);
   }
 
-  drawHeading([x, y]) {
+  drawStairPlan(layout, screen) {
     const ctx = this.context;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate((this.planScreenOffset - this.headingGuide.angle) * Math.PI / 180);
-    this.path([[0, 0], [62, 0]], false);
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 7;
+    for (const { footprint, treads, ends } of layout?.plans ?? []) {
+      this.path(footprint.map(screen));
+      ctx.fillStyle = '#f6e6d2';
+      ctx.fill();
+      ctx.strokeStyle = '#845328';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.lineWidth = 0.75;
+      for (const tread of treads) {
+        this.path(tread.map(screen), false);
+        ctx.stroke();
+      }
+      const [start, end] = ends.map(screen);
+      const dx = end[0] - start[0];
+      const dy = end[1] - start[1];
+      const length = Math.hypot(dx, dy);
+      if (length < 15) continue;
+      const at = fraction => [start[0] + dx * fraction, start[1] + dy * fraction];
+      const tip = at(0.88);
+      const barb = at(0.88 - 7 / length);
+      this.path([at(0.12), tip], false);
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      this.path([[barb[0] - dy * 4 / length, barb[1] + dx * 4 / length], tip,
+        [barb[0] + dy * 4 / length, barb[1] - dx * 4 / length]], false);
+      ctx.stroke();
+    }
+    const selected = layout?.highlight;
+    if (!selected?.faceStart) return;
+    this.path([selected.faceStart, selected.faceEnd].map(screen), false);
+    ctx.strokeStyle = '#4833a9';
+    ctx.lineWidth = 3;
     ctx.stroke();
-    ctx.strokeStyle = '#3328a9';
-    ctx.lineWidth = 4;
+    if (!selected.anchor) return;
+    this.path([selected.anchor, selected.projected, selected.near].map(screen), false);
+    ctx.strokeStyle = '#805225';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 3]);
     ctx.stroke();
-    this.path([[57, -7], [67, 0], [57, 7]]);
-    ctx.fillStyle = '#3328a9';
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(0, 0, 4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#805225';
+    for (const point of [selected.anchor, selected.near]) {
+      ctx.beginPath();
+      ctx.arc(...screen(point), 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   label(text, x, y) {
@@ -288,16 +360,47 @@ class SurveyViewport {
     return ([x, y, z]) => [x * sine - y * cosine, -x * cosine - y * sine, z];
   }
 
+  drawPointWallPlan(preview, projected, fit) {
+    const ctx = this.context;
+    this.pointWallScreens = [];
+    for (const { index, length } of preview?.segments ?? []) {
+      const start = fit(projected[index]);
+      const end = fit(projected[index + 1]);
+      this.pointWallScreens.push({ index, start, end });
+      if (index === this.openingSelection) {
+        this.path([start, end], false);
+        ctx.strokeStyle = '#4833a9';
+        ctx.lineWidth = 5;
+        ctx.stroke();
+      }
+      const at = distance => start.map((value, axis) => value + (end[axis] - value) * distance / length);
+      for (const opening of preview.openings.get(index) ?? []) {
+        this.path([at(opening.offset), at(opening.offset + opening.width)], false);
+        ctx.strokeStyle = '#eeecff';
+        ctx.lineWidth = 6;
+        ctx.stroke();
+        ctx.strokeStyle = '#4833a9';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+  }
+
   drawPointSurvey(width, height) {
     const ctx = this.context;
-    const { points = [], origin: station, ray, pathStart, orbit } = this.pointSurvey ?? {};
+    const { points = [], origin: station, ray, pathStart, walls = [], stairs = [], orbit, preview } = this.pointSurvey ?? {};
     const project = this.pointProjection();
     const [originX, originY] = station ?? [0, 0];
     const floor = project([originX, originY, 0]);
     const projectedStation = station ? project(station) : floor;
     const projected = points.map(project);
-    const fit = this.pointPlan ? this.fitProjection([floor, projectedStation, ...projected], width, height, 78) :
+    const stairPoints = this.surveyStairs?.plans.flatMap(plan => plan.footprint).map(project) ?? [];
+    const fit = this.pointPlan ? this.fitProjection([floor, projectedStation, ...projected, ...stairPoints], width, height, 78) :
       this.fitOrbit(orbit, project, width, height);
+    if (!this.pointPlan && (walls.length || stairs.length)) {
+      const meshes = [...walls, ...stairs];
+      this.drawMeshFaces(meshes, meshes.map(mesh => mesh.vertices.map(project)), fit);
+    }
     const base = fit(floor);
     const origin = fit(projectedStation);
     if (!this.pointPlan && station && station[2] !== 0) {
@@ -314,6 +417,8 @@ class SurveyViewport {
       ctx.lineWidth = 2;
       ctx.stroke();
     }
+    if (this.pointPlan) this.drawPointWallPlan(preview, projected, fit);
+    if (this.pointPlan) this.drawStairPlan(this.surveyStairs, point => fit(project([point[0], point[1], 0])));
     for (const [index, point] of projected.entries()) {
       const [x, y] = fit(point);
       ctx.beginPath();
@@ -347,27 +452,36 @@ class SurveyViewport {
 
   drawModel(width, height) {
     const ctx = this.context;
-    const { meshes, inner, outer, height: wallHeight } = this.model;
+    const { meshes: roomMeshes = [], inner, outer, height: wallHeight } = this.model;
+    const meshes = [...roomMeshes, ...(this.outlineStairs?.meshes ?? [])];
     const project = this.projection3d();
     const sa = Math.sin(this.azimuth);
     const ca = Math.cos(this.azimuth);
     const projected = meshes.map((mesh, index) => {
-      if (mesh.kind === 'floor' || !this.cut) return mesh.vertices.map(project);
+      if (mesh.kind !== 'wall' || !this.cut) return mesh.vertices.map(project);
       const [a, b] = [inner[index - 1], inner[index % inner.length]];
       const near = ((b[1] - a[1]) * sa - (b[0] - a[0]) * ca) < -0.001;
       return mesh.vertices.map(([x, y, z]) => project([x, y, near && z > 0 ? Math.min(wallHeight * 0.16, 450) : z]));
     });
     const fit = this.fitOrbit(this.modelOrbit, project, width, height);
-    const shadow = outer.map(([x, y]) => {
+    const shadow = outer?.map(([x, y]) => {
       const [screenX, screenY] = fit(project([x, y, -this.model.slab]));
       return [screenX + 5, screenY + 9];
     });
-    this.path(shadow);
-    ctx.shadowColor = '#23265248';
-    ctx.shadowBlur = 22;
-    ctx.fillStyle = '#32346c22';
-    ctx.fill();
-    ctx.shadowBlur = 0;
+    if (shadow) {
+      this.path(shadow);
+      ctx.shadowColor = '#23265248';
+      ctx.shadowBlur = 22;
+      ctx.fillStyle = '#32346c22';
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+    this.drawMeshFaces(meshes, projected, fit);
+    this.drawAxes(project, height);
+  }
+
+  drawMeshFaces(meshes, projected, fit) {
+    const ctx = this.context;
     const faces = meshes.flatMap((mesh, i) => mesh.faces.map(face => {
       const points = face.map(index => projected[i][index]);
       const [a, b, c] = points;
@@ -378,21 +492,21 @@ class SurveyViewport {
       const dx = original[1][0] - original[0][0];
       const dy = original[1][1] - original[0][1];
       const lighting = (dy - dx * 0.55) / Math.max(Math.hypot(dx, dy), 1);
-      return { points, winding, depth, horizontal, lighting, kind: mesh.kind };
+      return { points, winding, depth, horizontal, lighting, kind: mesh.kind, tiled: mesh.tiled };
     })).filter(face => face.winding < -0.0001).sort((a, b) => b.depth - a.depth);
     ctx.lineWidth = 1;
     for (const face of faces) {
       this.path(face.points.map(fit));
       if (face.kind === 'floor') ctx.fillStyle = face.horizontal ? '#e2e0fe' : '#9f98dc';
+      else if (face.kind === 'stair') ctx.fillStyle = face.horizontal ? '#f4d2a8' : '#bb824f';
       else if (face.horizontal) ctx.fillStyle = '#eeeaff';
       else ctx.fillStyle = face.lighting > 0 ? '#aca5ef' : '#8074d4';
       ctx.fill();
-      if (face.kind === 'wall' || !face.horizontal) {
-        ctx.strokeStyle = '#5146a3a0';
+      if (face.kind === 'wall' || face.kind === 'stair' || !face.horizontal) {
+        ctx.strokeStyle = face.kind === 'stair' ? '#845328' : face.tiled ? ctx.fillStyle : '#5146a3a0';
         ctx.stroke();
       }
     }
-    this.drawAxes(project, height);
   }
 
   drawAxes(project, height) {
