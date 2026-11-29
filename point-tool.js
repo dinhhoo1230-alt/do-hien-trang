@@ -8,6 +8,7 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
   const pointZero = $('point-zero');
   const pointDistance = $('point-distance');
   const pointAxis = $('point-axis');
+  const wallReference = $('point-wall-reference');
   const pointSensor = new SurveyOrientation.Sensor(renderPointPanel, () => pointAxis.value);
   const manualPointReference = { source: 'manual', forward: [1, 0] };
   const pointPresets = pointPanel.querySelectorAll('[data-angle-preset]');
@@ -83,6 +84,7 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
     } else if (!viewport.pointPlan && wallPreview.needsDimensions) {
       legend = 'Nhập chiều cao thông thủy và độ dày tường để xem tường 3D.';
     }
+    legend += ' · Mốc đo: ' + geometry.pointWallReferenceLabels[geometry.pointWallReference(room())];
     if (draftPreview) legend += ' · Ô cửa xem trước';
     if (wallPreview.issues.size) legend += ' · ' + wallPreview.issues.size + ' ô cửa cần kiểm tra';
     $('view-legend').textContent = legend;
@@ -245,6 +247,7 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
     if (!pointPanel.hidden) return;
     pointViewBefore = viewport.mode;
     const station = room().pointStation;
+    wallReference.value = geometry.pointWallReference(room());
     pointDirectionMode = station?.manual ? 'manual' : station?.simulated ? 'simulation' : 'sensor';
     if (pointDirectionMode === 'manual' && room().points?.length) pointReference = manualPointReference;
     pointAxis.value = station?.aimAxis ?? (station && !station.simulated ? 'camera' : 'top');
@@ -257,6 +260,17 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
     switchView('points');
   }
   $('point-tool').onclick = () => pointPanel.hidden ? openPointPanel() : closePointPanel();
+
+  wallReference.onchange = () => {
+    const active = room();
+    if (geometry.pointSegments(active).length && !window.confirm('Cập nhật mốc đo cho các tường đã ghi và vị trí thang gắn theo tường?')) {
+      wallReference.value = geometry.pointWallReference(active);
+      return;
+    }
+    active.pointWallReference = wallReference.value;
+    persist();
+    refreshWalls();
+  };
 
   $('point-sensor').onclick = () => {
     pointDirectionMode = 'sensor';
@@ -330,6 +344,7 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
     active.pointStation.manual = manual;
     active.pointStation.aimAxis = pointAxis.value;
     if (!points.length) points.push(origin);
+    active.pointWallReference ??= geometry.pointWallReference(active);
     active.pointPathStart ??= points.length - 1;
     points.push(point);
     active.points = points;
@@ -358,5 +373,5 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
     renderPointPanel();
   });
 
-  return { open: openPointPanel, close: closePointPanel, refreshWalls, renderPreviewLegend, setOpeningDraft, hasOpeningDraft: () => !!draftPreview };
+  return { open: openPointPanel, close: closePointPanel, refreshWalls, renderPreviewLegend, setOpeningDraft };
 }

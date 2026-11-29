@@ -1,6 +1,6 @@
 'use strict';
 
-function createSurveyWindowTool({ $, room, viewport, fmt, switchPointView, onDraft, onSave, beforeOpen, toast }) {
+function createSurveyWindowTool({ $, room, viewport, fmt, switchPointView, onDraft, onSave, beforeOpen, persist, isPersisted, toast }) {
   const geometry = SurveyGeometry;
   const panel = $('opening-panel');
   const trigger = $('opening-tool');
@@ -10,15 +10,43 @@ function createSurveyWindowTool({ $, room, viewport, fmt, switchPointView, onDra
   const existingSelect = $('opening-existing');
   const elevation = $('opening-elevation');
   const ctx = elevation.getContext('2d');
-  const fields = ['offset', 'sill', 'width', 'height'];
+  const fields = SurveyProject.openingFields;
   const input = key => $('opening-' + key);
   let preview;
   let segment;
+  let wallReference = null;
   let editingIndex = -1;
   let anchor = 'start';
   let candidate;
   const openings = () => room().pointOpenings ?? [];
+  const drafts = () => room().openingDrafts ?? [];
+  const currentDraft = () => drafts().find(item => item.index === editingIndex);
   const mm = distance => fmt(distance, 2) + ' mm';
+
+  function storeDrafts(items) {
+    if (items.length) room().openingDrafts = items;
+    else delete room().openingDrafts;
+  }
+
+  function renderDraftStatus() {
+    const count = drafts().length;
+    trigger.textContent = count ? 'Ô cửa sổ · ' + count + ' nháp' : '+ Ô cửa sổ';
+    const status = $('opening-draft-status');
+    const hasDraft = !!currentDraft();
+    status.hidden = !hasDraft;
+    $('opening-discard').hidden = !hasDraft;
+    const message = !hasDraft ? '' : isPersisted() ? 'Đã lưu nháp trong trình duyệt' : 'Chưa lưu được nháp · Hãy tải bản dự phòng';
+    if (status.textContent !== message) status.textContent = message;
+  }
+
+  function rememberDraft(field = currentDraft()?.field) {
+    storeDrafts([...drafts().filter(item => item.index !== editingIndex), {
+      index: editingIndex, wall: wallReference, anchor, field,
+      values: Object.fromEntries(fields.map(key => [key, input(key).value]))
+    }]);
+    persist();
+    renderDraftStatus();
+  }
 
   function drawElevation() {
     const width = elevation.clientWidth;
@@ -81,7 +109,7 @@ function createSurveyWindowTool({ $, room, viewport, fmt, switchPointView, onDra
 
   function draft() {
     const values = Object.fromEntries(fields.map(key => [key, geometry.parseNumber(input(key).value)]));
-    if (!segment) return { error: openings()[editingIndex] ?
+    if (!segment) return { error: wallReference || openings()[editingIndex] ?
       'Đoạn tường đã thay đổi. Chọn lại tường cho ô cửa.' : 'Chọn một đoạn tường đã đo.' };
     if (!Number.isFinite(preview.height) || !Number.isFinite(preview.thickness)) {
       return { error: 'Nhập chiều cao thông thủy và độ dày tường trong Thông số đo.' };
@@ -129,10 +157,10 @@ function createSurveyWindowTool({ $, room, viewport, fmt, switchPointView, onDra
 
   function update(next) {
     preview = next;
-    trigger.hidden = !preview.segments.length && !openings().length;
+    trigger.hidden = !preview.segments.length && !openings().length && !drafts().length;
+    renderDraftStatus();
     if (panel.hidden) return;
-    if (segment) segment = preview.segments.find(item =>
-      item.index === segment.index && item.start === segment.start && item.end === segment.end);
+    segment = wallReference ? preview.segments.find(item => geometry.openingOnSegment(wallReference, item)) : undefined;
     const saved = openings();
     existingSelect.replaceChildren(new Option('+ Ô cửa mới', ''), ...saved.map((opening, index) =>
       new Option('Ô cửa ' + (index + 1) + ' · Điểm ' + (opening.wall + 1) + '–' + (opening.wall + 2) +
@@ -150,18 +178,23 @@ function createSurveyWindowTool({ $, room, viewport, fmt, switchPointView, onDra
 
   function chooseWall(index) {
     segment = preview.segments.find(item => item.index === index);
+    wallReference = segment ? { wall: segment.index, start: segment.start, end: segment.end } : null;
     wallSelect.value = segment ? String(segment.index) : '';
     configureAnchor();
+    rememberDraft();
     renderDraft();
   }
 
   function loadOpening(index) {
     editingIndex = index;
     const saved = openings()[index];
-    segment = saved ? preview.segments.find(item => geometry.openingOnSegment(saved, item)) : segment ?? preview.segments[0];
-    anchor = saved?.anchor ?? 'start';
-    for (const key of fields) input(key).value = saved?.[key] ?? '';
-    if (saved?.anchor === 'end') {
+    const previous = currentDraft();
+    const first = segment ?? preview.segments[0];
+    wallReference = previous ? previous.wall : saved ? { wall: saved.wall, start: saved.start, end: saved.end } :
+      first ? { wall: first.index, start: first.start, end: first.end } : null;
+    anchor = previous?.anchor ?? saved?.anchor ?? 'start';
+    for (const key of fields) input(key).value = previous?.values[key] ?? saved?.[key] ?? '';
+    if (!previous && saved?.anchor === 'end') {
       const originalLength = Math.hypot(saved.end[0] - saved.start[0], saved.end[1] - saved.start[1]);
       input('offset').value = Number((originalLength - saved.offset - saved.width).toFixed(6));
     }
@@ -176,6 +209,7 @@ function createSurveyWindowTool({ $, room, viewport, fmt, switchPointView, onDra
     viewport.setOpeningSelection(undefined);
     onDraft(undefined);
     segment = undefined;
+    wallReference = null;
   }
 
   trigger.onclick = () => {
@@ -184,8 +218,9 @@ function createSurveyWindowTool({ $, room, viewport, fmt, switchPointView, onDra
     panel.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
     viewport.canvas.classList.add('opening-pickable');
-    loadOpening(-1);
-    wallSelect.focus();
+    const previous = drafts().at(-1);
+    loadOpening(previous?.index ?? -1);
+    (segment && previous?.field ? input(previous.field) : wallSelect).focus();
   };
   $('opening-close').onclick = () => { close(); trigger.focus(); };
   existingSelect.onchange = () => loadOpening(existingSelect.value === '' ? -1 : Number(existingSelect.value));
@@ -194,6 +229,7 @@ function createSurveyWindowTool({ $, room, viewport, fmt, switchPointView, onDra
     const offset = segment.length - geometry.parseNumber(input('width').value) - geometry.parseNumber(input('offset').value);
     if (Number.isFinite(offset) && offset >= 0) input('offset').value = Number(offset.toFixed(6));
     anchor = anchorSelect.value;
+    rememberDraft();
     renderDraft();
   };
   $('opening-pick').onclick = () => {
@@ -212,7 +248,10 @@ function createSurveyWindowTool({ $, room, viewport, fmt, switchPointView, onDra
     input('offset').focus({ preventScroll: true });
   });
   form.addEventListener('input', event => {
-    if (event.target.tagName === 'INPUT') renderDraft();
+    const field = fields.find(key => input(key) === event.target);
+    if (!field) return;
+    rememberDraft(field);
+    renderDraft();
   });
   form.onsubmit = event => {
     event.preventDefault();
@@ -220,17 +259,26 @@ function createSurveyWindowTool({ $, room, viewport, fmt, switchPointView, onDra
     if (!opening) return;
     const saved = room().pointOpenings ??= [];
     const wasNew = editingIndex === -1;
+    storeDrafts(drafts().filter(item => item.index !== editingIndex));
     if (wasNew) editingIndex = saved.length;
     saved[editingIndex] = opening;
-    onSave();
+    const persisted = onSave();
     if (wasNew) existingSelect.focus();
-    toast('Đã lưu ô cửa ' + (editingIndex + 1) + '.');
+    if (persisted) toast('Đã lưu ô cửa ' + (editingIndex + 1) + '.');
+  };
+  $('opening-discard').onclick = () => {
+    if (!window.confirm('Bỏ các số đo trong bản nháp này?')) return;
+    storeDrafts(drafts().filter(item => item.index !== editingIndex));
+    persist();
+    loadOpening(editingIndex);
+    wallSelect.focus();
   };
   $('opening-delete').onclick = () => {
     if (!window.confirm('Xóa ô cửa ' + (editingIndex + 1) + ' khỏi tường?')) return;
     openings().splice(editingIndex, 1);
-    editingIndex = -1;
-    for (const key of fields) input(key).value = '';
+    storeDrafts(drafts().filter(item => item.index !== editingIndex).map(item =>
+      item.index > editingIndex ? { ...item, index: item.index - 1 } : item));
+    loadOpening(-1);
     onSave();
     wallSelect.focus();
     toast('Đã xóa ô cửa.');

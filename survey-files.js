@@ -1,11 +1,12 @@
 'use strict';
 
-function setupSurveyFiles({ $, room, getProject, replaceProject, getModel, isPointView, hasOpeningDraft, hasStairDraft, toast }) {
+function setupSurveyFiles({ $, room, getProject, replaceProject, getModel, isPointView, hasStairDraft, toast }) {
   const geometry = SurveyGeometry;
   const localExporter = location.protocol === 'http:' && location.hostname === '127.0.0.1';
   const supportsPrivateExporter = location.origin === 'https://dinhhoo1230-alt.github.io';
   const skpSettingsKey = 'do-hien-trang-skp-address';
   let nativeExportAvailable = false;
+  let nativeWallReference = false;
   let exporterOrigin = '';
   let exporting = false;
   let selectedModel;
@@ -27,23 +28,66 @@ function setupSurveyFiles({ $, room, getProject, replaceProject, getModel, isPoi
   }
 
   function exportStatus(message) {
-    $('download-skp').disabled = !nativeExportAvailable || exporting || !!selectedModel?.error;
+    const needsUpdatedExporter = nativeExportAvailable && !nativeWallReference && source.value === 'points' &&
+      geometry.pointWallReference(room()) !== 'center';
+    $('download-skp').disabled = !nativeExportAvailable || needsUpdatedExporter || exporting || !!selectedModel?.error;
     $('download-dae').disabled = !!selectedModel?.error;
-    $('export-status').textContent = selectedModel?.error ?? message ?? (exporting ? 'Đang tạo tệp SketchUp…' : nativeExportAvailable ?
+    $('export-status').textContent = selectedModel?.error ?? (needsUpdatedExporter ?
+      'Cập nhật bộ xuất trên Windows để xuất SKP theo mặt trong tường. Bạn có thể tải DAE ngay.' : message) ??
+      (exporting ? 'Đang tạo tệp SketchUp…' : nativeExportAvailable ?
       'Tải tệp SKP để mở trực tiếp trong SketchUp.' : supportsPrivateExporter ?
       'Kết nối bộ xuất trên Windows để tải SKP. Bạn cũng có thể tải DAE để nhập vào SketchUp.' :
       'Tải DAE rồi dùng File → Import trong SketchUp. Để xuất SKP, chuyển bản dự phòng JSON sang ứng dụng Windows.');
   }
 
+  function renderExportList(listId, sectionId, items) {
+    $(sectionId).hidden = !items.length;
+    $(listId).replaceChildren(...items.map(text => {
+      const item = document.createElement('li');
+      item.textContent = text;
+      return item;
+    }));
+  }
+
   function selectExportModel() {
     const active = room();
     const pointModel = source.value === 'points';
+    const modelSource = pointModel ? 'survey' : 'outline';
     selectedModel = hasStairDraft() ? { error: 'Lưu hoặc đóng bảng cầu thang đang chỉnh sửa trước khi xuất.' } :
-      pointModel && hasOpeningDraft() ? { error: 'Lưu ô cửa đang xem trước để xuất tường đúng vị trí.' } :
-      SurveyStairs.exportModel(active, pointModel ? 'survey' : 'outline');
-    const stairCount = selectedModel.meshes?.filter(mesh => mesh.kind === 'stair').length ?? 0;
-    $('export-room').textContent = (active.name.trim() || 'Không gian') + (pointModel ?
-      ' · Tường đo nối điểm và ô cửa' : ' · Sàn và tường toàn chiều cao') + (stairCount ? ' · ' + stairCount + ' cầu thang' : '');
+      SurveyStairs.exportModel(active, modelSource);
+    $('export-room').textContent = (active.name.trim() || 'Không gian') + (pointModel ? ' · Đo nối điểm' : ' · Đường bao phòng');
+    $('export-reference').textContent = 'Đơn vị mm · Mốc tường: ' + (pointModel ?
+      geometry.pointWallReferenceLabels[geometry.pointWallReference(active)] : 'Mặt trong');
+    const included = [];
+    const omitted = [];
+    if (selectedModel.meshes) {
+      const walls = selectedModel.meshes.filter(mesh => mesh.kind === 'wall').length;
+      if (!pointModel) included.push('Sàn theo đường bao phòng');
+      if (walls) included.push(walls + (pointModel ? ' đoạn tường đo nối điểm' : ' tường toàn chiều cao'));
+      for (const [index, opening] of (active.pointOpenings ?? []).entries()) {
+        if (pointModel) included.push('Ô cửa ' + (index + 1) + ' · Điểm ' + (opening.wall + 1) + '–' + (opening.wall + 2));
+        else omitted.push('Ô cửa ' + (index + 1) + ' · Thuộc mô hình đo nối điểm');
+      }
+      if (pointModel && !getModel().error) omitted.push('Sàn · Thuộc mô hình đường bao phòng');
+      if (!pointModel && geometry.pointSegments(active).length) omitted.push('Các đoạn tường · Thuộc mô hình đo nối điểm');
+      for (const mesh of selectedModel.meshes) {
+        if (mesh.kind === 'stair') included.push(mesh.name);
+      }
+      for (const [index, stair] of (active.stairs ?? []).entries()) {
+        const name = 'Cầu thang ' + (index + 1);
+        const { width, rise, run } = SurveyStairs.dimensions(stair);
+        if (!stair.placement || width === null || rise === null || run === null) {
+          omitted.push(name + ' · Còn thiếu số đo hoặc vị trí');
+        } else if (stair.placement.source !== modelSource) {
+          omitted.push(name + ' · Thuộc mô hình ' + (pointModel ? 'đường bao phòng' : 'đo nối điểm'));
+        }
+      }
+    }
+    for (const draft of active.openingDrafts ?? []) {
+      omitted.push(draft.index === -1 ? 'Ô cửa mới · Bản nháp' : 'Thay đổi ô cửa ' + (draft.index + 1) + ' · Bản nháp');
+    }
+    renderExportList('export-parts', 'export-included', included);
+    renderExportList('export-omissions', 'export-excluded', omitted);
     exportStatus();
   }
 
@@ -76,12 +120,14 @@ function setupSurveyFiles({ $, room, getProject, replaceProject, getModel, isPoi
     try {
       const result = await fetch(endpoint.origin + '/capabilities', { signal: AbortSignal.timeout(7000), redirect: 'error' });
       if (!result.ok) throw new Error('Exporter unavailable');
-      if (!(await result.json()).skp) {
+      const capabilities = await result.json();
+      if (!capabilities.skp) {
         exportStatus('Đã kết nối với Windows. Hãy kiểm tra bộ xuất SketchUp trên máy đó.');
         return;
       }
       exporterOrigin = endpoint.origin;
       nativeExportAvailable = true;
+      nativeWallReference = capabilities.pointWallReference === true;
       $('skp-address').value = exporterOrigin;
       try { localStorage.setItem(skpSettingsKey, exporterOrigin); } catch {}
       $('skp-link').open = false;
@@ -119,11 +165,13 @@ function setupSurveyFiles({ $, room, getProject, replaceProject, getModel, isPoi
   source.onchange = selectExportModel;
 
   $('download-skp').onclick = async () => {
-    if (exporting || selectedModel?.error || !selectedModel || !nativeExportAvailable) return;
+    if ($('download-skp').disabled || !selectedModel) return;
     const label = exportName();
     const active = room();
-    const { name, height, wall, points, pointPathStart, pointOpenings, stairs } = active;
-    const payload = source.value === 'points' ? { source: 'points', room: { name, height, wall, points, pointPathStart, pointOpenings, stairs } } : active;
+    const { name, shape, height, wall, slab, length, width, tolerance, edges, points, pointPathStart, pointOpenings, pointWallReference, stairs } = active;
+    const payload = source.value === 'points' ? {
+      source: 'points', room: { name, height, wall, points, pointPathStart, pointOpenings, pointWallReference, stairs }
+    } : { name, shape, height, wall, slab, length, width, tolerance, edges, stairs };
     exporting = true;
     source.disabled = true;
     exportStatus();
@@ -143,7 +191,8 @@ function setupSurveyFiles({ $, room, getProject, replaceProject, getModel, isPoi
     } finally {
       exporting = false;
       source.disabled = false;
-      $('download-skp').disabled = !nativeExportAvailable || !!selectedModel?.error;
+      const status = $('export-status').textContent;
+      exportStatus(status);
     }
   };
 
@@ -177,6 +226,7 @@ function setupSurveyFiles({ $, room, getProject, replaceProject, getModel, isPoi
   if (localExporter) {
     fetch('/capabilities').then(response => response.json()).then(capabilities => {
       nativeExportAvailable = capabilities.skp === true;
+      nativeWallReference = capabilities.pointWallReference === true;
       if (nativeExportAvailable && $('export-dialog').open && !exporting) {
         exportStatus('Mở trực tiếp tệp SKP trong SketchUp. Để nhập DAE, dùng File → Import.');
       }

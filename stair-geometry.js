@@ -43,7 +43,8 @@ const SurveyStairs = (() => {
         index: segment.index, start: xy(segment.start), end: xy(segment.end), length: segment.length,
         startIndex: segment.index, endIndex: segment.index + 1
       }));
-      return { points, walls, faceOffset: geometry.parseDistance(room.wall) / 2 };
+      const thickness = geometry.parseDistance(room.wall);
+      return { points, walls, faceOffset: thickness / 2, wallCenterOffset: geometry.pointWallCenterOffset(room, thickness) };
     }
     profile ??= geometry.outline(room);
     if (profile.error) return { points: [], walls: [], faceOffset: 0 };
@@ -76,8 +77,9 @@ const SurveyStairs = (() => {
     const along = [(wall.end[0] - wall.start[0]) / wall.length, (wall.end[1] - wall.start[1]) / wall.length];
     const sign = (wall.inside ?? place.side) === 'left' ? 1 : -1;
     const inward = [-along[1] * sign, along[0] * sign];
-    const faceStart = plus(wall.start, inward, refs.faceOffset);
-    const faceEnd = plus(wall.end, inward, refs.faceOffset);
+    const faceOffset = refs.faceOffset + (refs.wallCenterOffset ?? 0) * sign;
+    const faceStart = plus(wall.start, inward, faceOffset);
+    const faceEnd = plus(wall.end, inward, faceOffset);
     const projected = plus(faceStart, along, place.offset);
     const near = plus(projected, inward, place.gap);
     const inwardStair = place.direction === 'in';

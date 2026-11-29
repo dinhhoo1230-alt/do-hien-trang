@@ -22,7 +22,7 @@
   <header class="topbar">
     <div class="brand"><span class="brand-symbol" aria-hidden="true">⟁</span><span>Đo Hiện Trạng</span></div>
     <div class="top-actions">
-      <span class="save-status" id="save-status" role="status">Lưu trên máy này</span>
+      <span class="save-status" id="save-status" role="status">Lưu trong trình duyệt</span>
       <button class="button" id="device-button"><span class="device-dot" id="device-dot" aria-hidden="true"></span>Thiết bị đo</button>
       <button class="button primary" id="export"><span aria-hidden="true">↓</span> Xuất SketchUp</button>
     </div>
@@ -52,6 +52,7 @@
             <h1 id="room-title">Không gian</h1>
             <span class="demo-label" id="demo-label" hidden>Dữ liệu mẫu</span>
           </div>
+          <p class="room-save-status" id="room-save-status" role="status">Lưu trong trình duyệt</p>
         </div>
         <div class="view-actions">
           <div class="view-tabs" role="group" aria-label="Chế độ xem mô hình">
@@ -71,6 +72,11 @@
               <button class="text-button" id="point-simulate" aria-pressed="false">Mô phỏng</button>
               <label id="point-axis-field">Trục ngắm<select id="point-axis"><option value="top">Đầu iPhone</option><option value="camera">Camera sau</option></select></label>
             </div>
+            <label class="point-wall-reference">Mốc đo tường<select id="point-wall-reference">
+              <option value="inside-left">Mặt trong · Phòng bên trái hướng đo</option>
+              <option value="inside-right">Mặt trong · Phòng bên phải hướng đo</option>
+              <option value="center">Tim tường</option>
+            </select></label>
             <div class="field-grid point-simulator" id="point-simulator" hidden>
               <label>Xoay trái/phải<input id="point-yaw" type="range" min="-180" max="180" value="0"></label>
               <label>Ngẩng/cúi<input id="point-pitch" type="range" min="-90" max="90" value="0"></label>
@@ -140,7 +146,7 @@
                 <p class="field-note" id="opening-dimensions"></p>
               </div>
               <form class="opening-form" id="opening-form" novalidate>
-                <label id="opening-existing-field" hidden>Ô cửa đã lưu<select id="opening-existing"></select></label>
+                <label id="opening-existing-field" hidden>Ô cửa<select id="opening-existing"></select></label>
                 <div class="opening-wall">
                   <label>Tường<select id="opening-wall"></select></label>
                   <button class="text-button" type="button" id="opening-pick">Chọn trên mặt bằng</button>
@@ -153,9 +159,11 @@
                   <label>Cao ô chờ (mm)<input id="opening-height" inputmode="decimal" maxlength="32" aria-describedby="opening-error"></label>
                 </div>
                 <p id="opening-error" class="opening-error" role="alert" hidden></p>
+                <p id="opening-draft-status" class="field-note" role="status" hidden></p>
                 <div class="opening-actions">
                   <button class="button primary" id="opening-save" type="submit" disabled>Lưu ô cửa</button>
                   <button class="button" type="button" id="opening-3d" disabled>Xem góc 3D</button>
+                  <button class="text-button danger" id="opening-discard" type="button" hidden>Bỏ bản nháp</button>
                   <button class="text-button danger" type="button" id="opening-delete" hidden>Xóa ô cửa</button>
                 </div>
               </form>
@@ -241,6 +249,20 @@
               </form>
             </div>
           </section>
+          <form class="edge-survey" id="edge-survey" aria-label="Đo đường bao" hidden novalidate>
+            <div class="edge-survey-head">
+              <label>Cạnh đang đo<select id="survey-edge"></select></label>
+              <button type="button" class="button" id="survey-add-edge">+ Thêm cạnh</button>
+            </div>
+            <div class="field-grid">
+              <label>Độ dài (mm)<input id="survey-edge-length" inputmode="decimal" maxlength="32" enterkeyhint="next" aria-describedby="survey-edge-status"></label>
+              <label>Góc từ cạnh 1 (°)<input id="survey-edge-heading" inputmode="decimal" maxlength="32" enterkeyhint="done" aria-describedby="survey-edge-status"></label>
+            </div>
+            <div class="edge-survey-foot">
+              <p class="field-note" id="survey-edge-status" role="status"></p>
+              <button class="button primary" id="survey-record-edge" type="submit">Ghi cạnh</button>
+            </div>
+          </form>
           <div class="preview-stage" id="preview-stage">
             <canvas id="viewport" role="img" aria-label="Bản xem trước hình học của không gian"></canvas>
             <button class="button point-view-toggle" id="point-view-toggle" type="button" hidden>Nhìn từ trên</button>
@@ -309,6 +331,11 @@
         <option value="outline">Sàn và tường theo thông số phòng</option>
         <option value="points">Tường đo nối điểm và ô cửa</option>
       </select></label>
+      <div class="export-preview" aria-live="polite">
+        <p id="export-reference"></p>
+        <div id="export-included" hidden><h3>Có trong tệp</h3><ul id="export-parts"></ul></div>
+        <div id="export-excluded" hidden><h3>Còn ngoài tệp</h3><ul id="export-omissions"></ul></div>
+      </div>
       <div class="field-grid">
         <button class="button primary" id="download-skp">Tải SketchUp (.skp)</button>
         <button class="button" id="download-dae">Tải COLLADA (.dae)</button>

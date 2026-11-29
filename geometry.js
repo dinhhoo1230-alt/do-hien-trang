@@ -6,6 +6,11 @@ const SurveyGeometry = (() => {
   const MIN_EDGE = 1;
   const pointLimit = 2000;
   const openingLimit = 100;
+  const pointWallReferenceLabels = {
+    'inside-left': 'Mặt trong · Phòng bên trái hướng đo',
+    'inside-right': 'Mặt trong · Phòng bên phải hướng đo',
+    center: 'Tim tường'
+  };
   const validPointCoordinate = value => Number.isFinite(value) && Math.abs(value) <= MAX_DISTANCE;
   const validPoint = point => Array.isArray(point) && point.length === 3 && point.every(validPointCoordinate);
   const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
@@ -61,11 +66,14 @@ const SurveyGeometry = (() => {
     return Math.abs(signedArea(points)) >= 1;
   }
 
+  function edgeMeasurement(edge, index) {
+    return { length: parseDistance(edge.length), heading: index === 0 ? 0 : parseNumber(edge.heading) };
+  }
+
   function traceEdges(edges) {
     const points = [[0, 0]];
     for (const [index, edge] of edges.entries()) {
-      const length = parseDistance(edge.length);
-      const heading = index === 0 ? 0 : parseNumber(edge.heading);
+      const { length, heading } = edgeMeasurement(edge, index);
       if (!Number.isFinite(length) || !Number.isFinite(heading) || Math.abs(heading) > 360) break;
       const [x, y] = points.at(-1);
       const radians = heading * Math.PI / 180;
@@ -94,13 +102,13 @@ const SurveyGeometry = (() => {
     }
     const gap = distance(points[0], points.at(-1));
     if (gap > tolerance + EPSILON) {
-      return { error: 'Đường bao chưa khép kín trong dung sai. Kiểm tra lại cạnh hoặc hướng.', points, gap };
+      return { error: 'Đường bao chưa khép kín trong dung sai. Kiểm tra lại cạnh hoặc hướng.', points, gap, rawEnd: points.at(-1) };
     }
     const closed = points.slice(0, -1);
     if (!validOutline(closed)) {
       return { error: 'Đường bao có cạnh giao nhau, cạnh quay ngược hoặc diện tích quá nhỏ.', points, gap };
     }
-    return { points: signedArea(closed) > 0 ? closed : [...closed].reverse(), traverse: closed, gap };
+    return { points: signedArea(closed) > 0 ? closed : [...closed].reverse(), traverse: closed, gap, rawEnd: points.at(-1) };
   }
 
   function offsetOutline(points, thickness) {
@@ -227,6 +235,20 @@ const SurveyGeometry = (() => {
     }
   }
 
+  function validPointWallReference(value) {
+    return value === undefined || typeof value === 'string' && Object.hasOwn(pointWallReferenceLabels, value);
+  }
+
+  function pointWallReference(room) {
+    return room.pointWallReference ?? (room.pointPathStart === undefined ? 'inside-left' : 'center');
+  }
+
+  function pointWallCenterOffset(room, thickness) {
+    const reference = pointWallReference(room);
+    if (reference === 'center') return 0;
+    return thickness / 2 * (reference === 'inside-left' ? -1 : 1);
+  }
+
   function validPointOpenings(openings) {
     return openings === undefined || Array.isArray(openings) && openings.length <= openingLimit && openings.every(opening =>
       opening && Number.isInteger(opening.wall) && opening.wall >= 0 && opening.wall < pointLimit - 1 &&
@@ -330,21 +352,24 @@ const SurveyGeometry = (() => {
         openings.get(opening.wall).push(opening);
       }
     }
-    const preview = { meshes: [], height, thickness, segments, openings, issues };
+    const preview = { meshes: [], height, thickness, segments, openings, issues, footprints: [] };
     if (!Number.isFinite(height) || !Number.isFinite(thickness)) {
       return { ...preview, needsDimensions: segments.length > 0 };
     }
+    const center = pointWallCenterOffset(room, thickness);
+    const half = thickness / 2;
     for (const segment of segments) {
       const { index, start: [x, y], end: [endX, endY], length } = segment;
       const ux = (endX - x) / length;
       const uy = (endY - y) / length;
-      const position = (along, across, z) => [x + along * ux - across * uy, y + along * uy + across * ux, z];
+      const position = (along, across, z) => [x + along * ux - (across + center) * uy,
+        y + along * uy + (across + center) * ux, z];
       const name = 'Tường ' + (index - pointPathStart + 1);
       const holes = openings.get(index);
-      const half = thickness / 2;
+      const footprint = [position(0, half, 0), position(0, -half, 0), position(length, -half, 0), position(length, half, 0)];
+      preview.footprints.push(footprint);
       preview.meshes.push(holes?.length ? wallWithOpenings(name, length, height, holes, position, thickness) :
-        prism(name, 'wall', [position(0, half), position(0, -half), position(length, -half), position(length, half)]
-          .map(point => point.slice(0, 2)), 0, height));
+        prism(name, 'wall', footprint.map(point => point.slice(0, 2)), 0, height));
     }
     return preview;
   }
@@ -388,8 +413,9 @@ const SurveyGeometry = (() => {
   }
 
   return {
-    build, buildMeasured, buildPointWalls, pointExportModel, outline, collada, parseDistance, parseNumber,
-    pointLimit, openingLimit, validPointCoordinate, pointPathError, validPointOpenings, pointSegments, openingOnSegment, pointOpeningError
+    build, buildMeasured, buildPointWalls, pointExportModel, outline, collada, parseDistance, parseNumber, edgeMeasurement,
+    pointLimit, openingLimit, validPointCoordinate, pointPathError, validPointOpenings, pointSegments, openingOnSegment, pointOpeningError,
+    pointWallReference, validPointWallReference, pointWallCenterOffset, pointWallReferenceLabels
   };
 })();
 

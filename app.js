@@ -10,25 +10,40 @@
   const { newRoom, roomLimit, edgeLimit } = SurveyProject;
   const { project: initialProject, loadFailed } = SurveyProject.load();
   let project = initialProject;
+  let saveFailed = !!loadFailed;
   let model;
   let profile;
   let messageTimer;
+  let surveyEdge = 0;
+  const mobile = window.matchMedia('(max-width: 650px)');
+  const edgeSelect = $('survey-edge');
+  const edgeLength = $('survey-edge-length');
+  const edgeHeading = $('survey-edge-heading');
   const room = () => project.rooms.find(candidate => candidate.id === project.active);
 
-  if (loadFailed) $('save-status').textContent = 'Không đọc được bản lưu';
+  if (loadFailed) showSaveState('Không đọc được bản lưu');
 
   function escapeHtml(value) {
     return String(value).replace(/[<>&"']/g, character =>
       ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' })[character]);
   }
 
+  function showSaveState(message) {
+    for (const id of ['save-status', 'room-save-status']) {
+      if ($(id).textContent !== message) $(id).textContent = message;
+    }
+  }
+
   function persist() {
     try {
       SurveyProject.save(project);
-      $('save-status').textContent = 'Đã lưu trên máy này';
+      saveFailed = false;
+      showSaveState('Đã lưu trong trình duyệt');
     } catch {
-      $('save-status').textContent = 'Chưa lưu · Hãy tạo bản dự phòng';
+      saveFailed = true;
+      showSaveState('Chưa lưu · Hãy tải bản dự phòng');
     }
+    return !saveFailed;
   }
 
   function toast(message) {
@@ -86,7 +101,8 @@
     } else {
       stairTool.update();
       $('view-legend').textContent = profile.gap === undefined ? 'Kích thước thông thủy · Đơn vị mm' :
-        'Sai số khép kín ' + fmt(profile.gap, 2) + ' mm · Dung sai ' + active.tolerance + ' mm';
+        'Sai số khép kín ' + fmt(profile.gap, 2) + ' mm · Dung sai ' + active.tolerance + ' mm' +
+        (!profile.error && profile.gap >= 0.01 ? ' · Đã khép mô hình theo dung sai' : '');
       $('viewport').setAttribute('aria-label', valid
         ? 'Bản xem trước ' + name + ', diện tích ' + $('area').textContent + ', cao ' + $('height-stat').textContent
         : 'Bản xem trước ' + name + '. ' + model.error);
@@ -137,6 +153,7 @@
     $('project-name').value = project.name;
     renderRooms();
     renderEditor();
+    startRoomView();
     renderModel();
   }
 
@@ -162,6 +179,7 @@
     measurementTool.resetTarget();
     renderRooms();
     renderEditor();
+    startRoomView();
     renderModel();
     persist();
   }
@@ -204,6 +222,7 @@
     if (field === 'shape') {
       measurementTool.resetTarget();
       renderEditor();
+      startRoomView();
       $('shape').focus();
     }
     if (field === 'shape' || field === 'name') renderRooms();
@@ -229,14 +248,121 @@
     const adding = control.id === 'add-edge';
     const removing = control.dataset.removeEdge !== undefined;
     if (!adding && !removing) return;
-    if (adding && active.edges.length < edgeLimit) active.edges.push({ length: '', heading: '' });
+    if (adding) addEdge();
     if (removing && active.edges.length > 3) {
-      SurveyProject.removeEdge(active, Number(control.dataset.removeEdge));
+      const index = Number(control.dataset.removeEdge);
+      SurveyProject.removeEdge(active, index);
+      if (surveyEdge > index) surveyEdge--;
     }
     measurementTool.resetTarget();
     refreshMeasurements();
     const focusIndex = adding ? active.edges.length - 1 : Math.min(Number(control.dataset.removeEdge), active.edges.length - 1);
     $('measure-content').querySelector('[data-edge="' + focusIndex + '"][data-part="length"]')?.focus();
+  });
+
+  function addEdge() {
+    const edges = room().edges;
+    if (edges.length >= edgeLimit) return false;
+    edges.push({ length: '', heading: '' });
+    return true;
+  }
+
+  function edgeComplete(edge, index) {
+    const { length, heading } = geometry.edgeMeasurement(edge, index);
+    return Number.isFinite(length) && Number.isFinite(heading) && Math.abs(heading) <= 360;
+  }
+
+  function startRoomView() {
+    const firstMissing = room().edges.findIndex((edge, index) => !edgeComplete(edge, index));
+    surveyEdge = Math.max(firstMissing, 0);
+    $('survey-edge-status').textContent = '';
+    edgeLength.removeAttribute('aria-invalid');
+    edgeHeading.removeAttribute('aria-invalid');
+    if (mobile.matches && room().shape === 'polygon' && viewport.mode !== 'points') viewport.setMode('plan');
+    renderViewControls();
+  }
+
+  function renderEdgeSurvey() {
+    const visible = room().shape === 'polygon' && viewport.mode === 'plan' && $('stair-panel').hidden;
+    $('edge-survey').hidden = !visible;
+    $('preview-stage').classList.toggle('edge-survey-stage', visible);
+    viewport.outlineSelection = undefined;
+    if (!visible) return;
+    const { edges } = room();
+    surveyEdge = Math.min(surveyEdge, edges.length - 1);
+    viewport.outlineSelection = mobile.matches ? surveyEdge : undefined;
+    if (edgeSelect.options.length !== edges.length) {
+      edgeSelect.replaceChildren(...edges.map((_, index) => new Option('Cạnh ' + (index + 1), index)));
+    }
+    edgeSelect.value = String(surveyEdge);
+    const edge = edges[surveyEdge];
+    if (edgeLength.value !== edge.length) edgeLength.value = edge.length;
+    const heading = surveyEdge === 0 ? '0' : edge.heading;
+    if (edgeHeading.value !== heading) edgeHeading.value = heading;
+    edgeHeading.readOnly = surveyEdge === 0;
+    $('survey-add-edge').disabled = edges.length >= edgeLimit;
+  }
+
+  function selectSurveyEdge(index) {
+    surveyEdge = index;
+    $('survey-edge-status').textContent = '';
+    edgeLength.removeAttribute('aria-invalid');
+    edgeHeading.removeAttribute('aria-invalid');
+    renderEdgeSurvey();
+    viewport.draw();
+  }
+
+  edgeSelect.onchange = () => selectSurveyEdge(Number(edgeSelect.value));
+  edgeLength.onfocus = () => measurementTool.rememberTarget('edge:' + surveyEdge);
+  for (const [input, part] of [[edgeLength, 'length'], [edgeHeading, 'heading']]) {
+    input.oninput = () => {
+      const edge = room().edges[surveyEdge];
+      edge[part] = input.value;
+      const tableInput = $('measure-content').querySelector('[data-edge="' + surveyEdge + '"][data-part="' + part + '"]');
+      if (tableInput) tableInput.value = input.value;
+      input.removeAttribute('aria-invalid');
+      $('survey-edge-status').textContent = '';
+      renderModel();
+      persist();
+    };
+  }
+  $('edge-survey').onsubmit = event => {
+    event.preventDefault();
+    const { length, heading } = geometry.edgeMeasurement(room().edges[surveyEdge], surveyEdge);
+    const status = $('survey-edge-status');
+    const invalid = !Number.isFinite(length) ? edgeLength : !Number.isFinite(heading) || Math.abs(heading) > 360 ? edgeHeading : null;
+    if (invalid) {
+      invalid.setAttribute('aria-invalid', 'true');
+      status.textContent = invalid === edgeLength ? 'Nhập độ dài hợp lệ.' : 'Nhập góc từ −360° đến 360°.';
+      invalid.focus();
+      return;
+    }
+    if (!persist()) {
+      status.textContent = 'Chưa lưu được cạnh';
+      return;
+    }
+    const recorded = surveyEdge + 1;
+    if (recorded < room().edges.length) {
+      const wasTyping = [edgeLength, edgeHeading].includes(document.activeElement);
+      selectSurveyEdge(recorded);
+      if (wasTyping) edgeLength.focus({ preventScroll: true });
+    }
+    status.textContent = 'Đã ghi cạnh ' + recorded;
+  };
+  $('survey-add-edge').onclick = () => {
+    if (!addEdge()) return;
+    selectSurveyEdge(room().edges.length - 1);
+    refreshMeasurements();
+    edgeLength.focus();
+  };
+  viewport.canvas.addEventListener('click', event => {
+    if (!mobile.matches || $('edge-survey').hidden) return;
+    const index = viewport.findOutlineEdge(event.clientX, event.clientY);
+    if (index !== undefined) selectSurveyEdge(index);
+  });
+  mobile.addEventListener('change', () => {
+    if (mobile.matches && room().shape === 'polygon' && viewport.mode === '3d' && $('stair-panel').hidden) switchView('plan');
+    else renderModel();
   });
 
   function renderViewControls() {
@@ -291,11 +417,13 @@
 
   const measurementTool = createSurveyMeasurementTool({ $, room, fieldNames, fmt, refreshMeasurements });
   const windowTool = createSurveyWindowTool({ $, room, viewport, fmt, switchPointView, toast,
+    persist, isPersisted: () => !saveFailed,
     beforeOpen: () => stairTool.close(true),
     onDraft: (opening, index) => pointTool.setOpeningDraft(opening, index),
     onSave: () => {
-      persist();
+      const saved = persist();
       pointTool.refreshWalls();
+      return saved;
     }
   });
   const pointTool = createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, persist,
@@ -306,6 +434,7 @@
     }
   });
   function refreshStairs() {
+    renderEdgeSurvey();
     const { draft, index } = stairTool.currentDraft();
     const wall = stairTool.wallSelection();
     const active = room();
@@ -329,7 +458,6 @@
       }
     },
     beforeOpen: () => {
-      if (pointTool.hasOpeningDraft() && !window.confirm('Đóng bảng ô cửa và bỏ vị trí đang xem trước?')) return false;
       windowTool.close();
       return true;
     },
@@ -338,6 +466,6 @@
   });
   renderAll();
   setupSurveyFiles({ $, room, getProject: () => project, replaceProject, getModel: () => model,
-    isPointView: () => viewport.mode === 'points', hasOpeningDraft: pointTool.hasOpeningDraft,
+    isPointView: () => viewport.mode === 'points',
     hasStairDraft: stairTool.hasDraft, toast });
 })();

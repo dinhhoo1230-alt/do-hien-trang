@@ -119,9 +119,13 @@ class SurveyViewport {
     return this.findWall(this.pointWallScreens, clientX, clientY);
   }
 
+  findOutlineEdge(clientX, clientY) {
+    if (this.mode === 'plan') return this.findWall(this.outlineEdgeScreens, clientX, clientY);
+  }
+
   findStairWall(source, clientX, clientY) {
     if (source === 'survey') return this.findPointWall(clientX, clientY);
-    if (this.mode === 'plan') return this.findWall(this.outlineWallScreens, clientX, clientY);
+    if (!this.profile?.error) return this.findOutlineEdge(clientX, clientY);
   }
 
   findWall(edges, clientX, clientY) {
@@ -172,6 +176,7 @@ class SurveyViewport {
     ctx.setTransform(pixelWidth / width, 0, 0, pixelHeight / height, 0, 0);
     ctx.clearRect(0, 0, width, height);
     ctx.lineJoin = 'round';
+    this.outlineEdgeScreens = [];
     if (this.mode === 'points') this.drawPointSurvey(width, height);
     else if (this.mode === 'plan' && this.profile?.points?.length > 1) this.drawPlan(width, height);
     else if (this.mode === '3d' && this.model && (!this.model.error || this.outlineStairs?.meshes.length)) this.drawModel(width, height);
@@ -227,11 +232,11 @@ class SurveyViewport {
 
   drawPlan(width, height) {
     const ctx = this.context;
-    const { points, error } = this.profile;
+    const { points, error, gap, rawEnd } = this.profile;
     const project = ([x, y]) => [x, -y];
     const outer = this.model?.outer ?? points;
     const stairPoints = this.outlineStairs?.plans.flatMap(plan => plan.footprint) ?? [];
-    const fit = this.fitProjection([...outer, ...stairPoints].map(project), width, height, width > 460 ? 78 : 52);
+    const fit = this.fitProjection([...outer, ...stairPoints].map(project), width, height, height <= 240 ? 33 : width > 460 ? 78 : 52);
     const innerScreen = points.map(point => fit(project(point)));
     const outerScreen = outer.map(point => fit(project(point)));
     if (!error) {
@@ -275,9 +280,39 @@ class SurveyViewport {
     }
     const traverse = this.profile.traverse ?? points;
     const screen = point => fit(project(point));
-    this.outlineWallScreens = error ? [] : traverse.map((start, index) => ({
+    this.outlineEdgeScreens = traverse.slice(0, edgeCount).map((start, index) => ({
       index, start: screen(start), end: screen(traverse[(index + 1) % traverse.length])
     }));
+    const selected = this.outlineEdgeScreens[this.outlineSelection];
+    if (selected) {
+      const { start, end } = selected;
+      this.path([start, end], false);
+      ctx.strokeStyle = '#3328a9';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      const angle = Math.atan2(end[1] - start[1], end[0] - start[0]);
+      ctx.save();
+      ctx.translate((start[0] + end[0]) / 2, (start[1] + end[1]) / 2);
+      ctx.rotate(angle);
+      this.path([[8, 0], [-4, -5], [-4, 5]]);
+      ctx.fillStyle = '#3328a9';
+      ctx.fill();
+      ctx.restore();
+    }
+    if (rawEnd && gap >= 0.01) {
+      const ends = [screen(traverse[0]), screen(rawEnd)];
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#9a4e16';
+      ctx.setLineDash([3, 3]);
+      this.path(ends, false);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (const end of ends) {
+        ctx.beginPath();
+        ctx.arc(...end, 6, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+    }
     this.drawStairPlan(this.outlineStairs, screen);
   }
 
@@ -395,8 +430,14 @@ class SurveyViewport {
     const projectedStation = station ? project(station) : floor;
     const projected = points.map(project);
     const stairPoints = this.surveyStairs?.plans.flatMap(plan => plan.footprint).map(project) ?? [];
-    const fit = this.pointPlan ? this.fitProjection([floor, projectedStation, ...projected, ...stairPoints], width, height, 78) :
+    const wallFootprints = this.pointPlan ? (preview?.footprints ?? []).map(footprint => footprint.map(project)) : [];
+    const fit = this.pointPlan ? this.fitProjection([floor, projectedStation, ...projected, ...wallFootprints.flat(), ...stairPoints], width, height, 78) :
       this.fitOrbit(orbit, project, width, height);
+    for (const footprint of wallFootprints) {
+      this.path(footprint.map(fit));
+      ctx.fillStyle = '#dcd5f7';
+      ctx.fill();
+    }
     if (!this.pointPlan && (walls.length || stairs.length)) {
       const meshes = [...walls, ...stairs];
       this.drawMeshFaces(meshes, meshes.map(mesh => mesh.vertices.map(project)), fit);

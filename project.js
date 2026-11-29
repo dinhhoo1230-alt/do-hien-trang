@@ -4,8 +4,9 @@ const SurveyProject = (() => {
   const storageKey = 'do-hien-trang-project-v1';
   const roomLimit = 150;
   const edgeLimit = 100;
-  const { pointLimit, validPointCoordinate, pointPathError, validPointOpenings } = SurveyGeometry;
+  const { pointLimit, openingLimit, validPointCoordinate, pointPathError, validPointOpenings, validPointWallReference } = SurveyGeometry;
   const dimensionKeys = ['length', 'width', 'height', 'wall', 'slab', 'tolerance'];
+  const openingFields = ['offset', 'sill', 'width', 'height'];
 
   const id = () => window.crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
 
@@ -20,6 +21,19 @@ const SurveyProject = (() => {
       edges: [[4600, 0], [2100, 90], [2100, 180], [1600, 90], [2500, 180], [3700, 270]]
         .map(([length, heading]) => ({ length: String(length), heading: String(heading) })) };
     return { version: 1, name: 'Khảo sát mẫu', active: living.id, rooms: [living, kitchen] };
+  }
+
+  function validOpeningDrafts(drafts, count) {
+    if (drafts === undefined) return true;
+    const validPoint = point => Array.isArray(point) && point.length === 3 && point.every(validPointCoordinate);
+    return Array.isArray(drafts) && drafts.length <= count + 1 && count <= openingLimit &&
+      new Set(drafts.map(draft => draft?.index)).size === drafts.length && drafts.every(draft =>
+        draft && Number.isInteger(draft.index) && draft.index >= -1 && draft.index < count &&
+        ['start', 'end'].includes(draft.anchor) &&
+        (draft.field === undefined || openingFields.includes(draft.field)) &&
+        (draft.wall === null || (draft.wall && Number.isInteger(draft.wall.wall) && draft.wall.wall >= 0 &&
+          draft.wall.wall < pointLimit - 1 && validPoint(draft.wall.start) && validPoint(draft.wall.end))) &&
+        openingFields.every(key => typeof draft.values?.[key] === 'string' && draft.values[key].length <= 32));
   }
 
   function validateProject(data) {
@@ -37,6 +51,10 @@ const SurveyProject = (() => {
       const pathError = pointPathError(room);
       if (pathError) throw new Error(pathError);
       if (!validPointOpenings(room.pointOpenings)) throw new Error('Tệp chứa dữ liệu ô cửa sổ không hợp lệ.');
+      if (!validOpeningDrafts(room.openingDrafts, room.pointOpenings?.length ?? 0)) {
+        throw new Error('Tệp chứa bản nháp ô cửa sổ không hợp lệ.');
+      }
+      if (!validPointWallReference(room.pointWallReference)) throw new Error('Tệp chứa mốc đo tường không hợp lệ.');
       if (!SurveyStairs.validStairs(room.stairs)) throw new Error('Tệp chứa dữ liệu cầu thang không hợp lệ.');
       if (room.pointStation !== undefined && (!room.pointStation || !validPointCoordinate(room.pointStation.height) ||
           room.pointStation.height < 0 || typeof room.pointStation.simulated !== 'boolean' ||
@@ -77,5 +95,5 @@ const SurveyProject = (() => {
     room.edges.splice(index, 1);
   }
 
-  return { newRoom, validate: validateProject, load, save, removeEdge, roomLimit, edgeLimit, pointLimit, validPointCoordinate };
+  return { newRoom, validate: validateProject, load, save, removeEdge, roomLimit, edgeLimit, pointLimit, validPointCoordinate, openingFields };
 })();
