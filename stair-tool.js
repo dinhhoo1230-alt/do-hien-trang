@@ -339,9 +339,9 @@ function createSurveyStairTool({ $, room, viewport, fmt, getSource, showLayout, 
   get('plan').onclick = () => view(true);
   get('3d').onclick = () => view(false);
   get('pick').onclick = () => view(true);
-  viewport.canvas.addEventListener('click', event => {
+  viewport.canvas.addEventListener('survey-pick', ({ detail: { clientX, clientY } }) => {
     if (!placing || mode.value !== 'wall') return;
-    const picked = viewport.findStairWall(source.value, event.clientX, event.clientY);
+    const picked = viewport.findStairWall(source.value, clientX, clientY);
     if (picked === undefined) return;
     wall.value = String(picked);
     updateWallChoices();

@@ -85,6 +85,12 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
       legend = 'Nhập chiều cao thông thủy và độ dày tường để xem tường 3D.';
     }
     legend += ' · Mốc đo: ' + geometry.pointWallReferenceLabels[geometry.pointWallReference(room())];
+    const selected = wallPreview.segments.find(({ index }) => index === viewport.pointSelection);
+    if (selected) {
+      const { index, length, start, end } = selected;
+      legend += ' · Đoạn ' + (index + 1) + '–' + (index + 2) + ' · Ngang ' + fmt(length) + ' mm · Chênh cao ' +
+        fmt(end[2] - start[2]) + ' mm';
+    }
     if (draftPreview) legend += ' · Ô cửa xem trước';
     if (wallPreview.issues.size) legend += ' · ' + wallPreview.issues.size + ' ô cửa cần kiểm tra';
     $('view-legend').textContent = legend;
@@ -93,10 +99,17 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
 
   function refreshWalls() {
     wallPreview = geometry.buildPointWalls(room());
+    if (!wallPreview.segments.some(({ index }) => index === viewport.pointSelection)) viewport.pointSelection = undefined;
     draftPreview = undefined;
     renderPointPanel();
     onWallsChanged(wallPreview);
     renderPreviewLegend();
+  }
+
+  function selectSegment(index) {
+    viewport.pointSelection = index;
+    renderPreviewLegend();
+    viewport.draw();
   }
 
   function setOpeningDraft(opening, index) {
@@ -239,6 +252,7 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
     resetPointAim();
     wallPreview = undefined;
     draftPreview = undefined;
+    viewport.pointSelection = undefined;
     viewport.setPointSurvey();
     switchView(pointViewBefore);
   }
@@ -373,5 +387,5 @@ function createSurveyPointTool({ $, room, viewport, fmt, switchView, toast, pers
     renderPointPanel();
   });
 
-  return { open: openPointPanel, close: closePointPanel, refreshWalls, renderPreviewLegend, setOpeningDraft };
+  return { open: openPointPanel, close: closePointPanel, refreshWalls, renderPreviewLegend, setOpeningDraft, selectSegment };
 }

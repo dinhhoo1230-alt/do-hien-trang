@@ -273,7 +273,8 @@
   }
 
   function startRoomView() {
-    const firstMissing = room().edges.findIndex((edge, index) => !edgeComplete(edge, index));
+    const active = room();
+    const firstMissing = active.shape === 'polygon' ? active.edges.findIndex((edge, index) => !edgeComplete(edge, index)) : 0;
     surveyEdge = Math.max(firstMissing, 0);
     $('survey-edge-status').textContent = '';
     edgeLength.removeAttribute('aria-invalid');
@@ -282,25 +283,41 @@
     renderViewControls();
   }
 
+  function outlineLengthField(index) {
+    return index % 2 === 0 ? 'length' : 'width';
+  }
+
+  function outlineLengthInput(index) {
+    const selector = room().shape === 'rectangle' ? '[data-field="' + outlineLengthField(index) + '"]' :
+      '[data-edge="' + index + '"][data-part="length"]';
+    return $('measure-content').querySelector(selector);
+  }
+
   function renderEdgeSurvey() {
-    const visible = room().shape === 'polygon' && viewport.mode === 'plan' && $('stair-panel').hidden;
+    const active = room();
+    const polygon = active.shape === 'polygon';
+    const editable = viewport.mode !== 'points' && $('stair-panel').hidden;
+    const visible = editable && mobile.matches;
     $('edge-survey').hidden = !visible;
-    $('preview-stage').classList.toggle('edge-survey-stage', visible);
-    viewport.outlineSelection = undefined;
+    $('preview-stage').classList.toggle('edge-survey-stage', visible && viewport.topDown);
+    const count = polygon ? active.edges.length : 4;
+    surveyEdge = Math.min(surveyEdge, count - 1);
+    viewport.outlineSelection = editable ? surveyEdge : undefined;
     if (!visible) return;
-    const { edges } = room();
-    surveyEdge = Math.min(surveyEdge, edges.length - 1);
-    viewport.outlineSelection = mobile.matches ? surveyEdge : undefined;
-    if (edgeSelect.options.length !== edges.length) {
-      edgeSelect.replaceChildren(...edges.map((_, index) => new Option('Cạnh ' + (index + 1), index)));
+    if (edgeSelect.options.length !== count || edgeSelect.dataset.shape !== active.shape) {
+      edgeSelect.replaceChildren(...Array.from({ length: count }, (_, index) =>
+        new Option('Cạnh ' + (index + 1) + (polygon ? '' : ' · ' + fieldNames[outlineLengthField(index)]), index)));
+      edgeSelect.dataset.shape = active.shape;
     }
     edgeSelect.value = String(surveyEdge);
-    const edge = edges[surveyEdge];
-    if (edgeLength.value !== edge.length) edgeLength.value = edge.length;
-    const heading = surveyEdge === 0 ? '0' : edge.heading;
+    const length = polygon ? active.edges[surveyEdge].length : active[outlineLengthField(surveyEdge)];
+    if (edgeLength.value !== length) edgeLength.value = length;
+    const heading = surveyEdge === 0 || !polygon ? '0' : active.edges[surveyEdge].heading;
     if (edgeHeading.value !== heading) edgeHeading.value = heading;
     edgeHeading.readOnly = surveyEdge === 0;
-    $('survey-add-edge').disabled = edges.length >= edgeLimit;
+    $('survey-edge-heading-field').hidden = !polygon;
+    $('survey-add-edge').hidden = !polygon;
+    $('survey-add-edge').disabled = active.edges.length >= edgeLimit;
   }
 
   function selectSurveyEdge(index) {
@@ -313,12 +330,15 @@
   }
 
   edgeSelect.onchange = () => selectSurveyEdge(Number(edgeSelect.value));
-  edgeLength.onfocus = () => measurementTool.rememberTarget('edge:' + surveyEdge);
+  edgeLength.onfocus = () => measurementTool.rememberTarget(room().shape === 'polygon' ?
+    'edge:' + surveyEdge : outlineLengthField(surveyEdge));
   for (const [input, part] of [[edgeLength, 'length'], [edgeHeading, 'heading']]) {
     input.oninput = () => {
-      const edge = room().edges[surveyEdge];
-      edge[part] = input.value;
-      const tableInput = $('measure-content').querySelector('[data-edge="' + surveyEdge + '"][data-part="' + part + '"]');
+      const active = room();
+      if (active.shape === 'polygon') active.edges[surveyEdge][part] = input.value;
+      else if (part === 'length') active[outlineLengthField(surveyEdge)] = input.value;
+      const tableInput = part === 'length' ? outlineLengthInput(surveyEdge) :
+        $('measure-content').querySelector('[data-edge="' + surveyEdge + '"][data-part="heading"]');
       if (tableInput) tableInput.value = input.value;
       input.removeAttribute('aria-invalid');
       $('survey-edge-status').textContent = '';
@@ -328,7 +348,10 @@
   }
   $('edge-survey').onsubmit = event => {
     event.preventDefault();
-    const { length, heading } = geometry.edgeMeasurement(room().edges[surveyEdge], surveyEdge);
+    const active = room();
+    const polygon = active.shape === 'polygon';
+    const { length, heading } = polygon ? geometry.edgeMeasurement(active.edges[surveyEdge], surveyEdge) :
+      { length: geometry.parseDistance(active[outlineLengthField(surveyEdge)]), heading: 0 };
     const status = $('survey-edge-status');
     const invalid = !Number.isFinite(length) ? edgeLength : !Number.isFinite(heading) || Math.abs(heading) > 360 ? edgeHeading : null;
     if (invalid) {
@@ -342,7 +365,7 @@
       return;
     }
     const recorded = surveyEdge + 1;
-    if (recorded < room().edges.length) {
+    if (polygon && recorded < active.edges.length) {
       const wasTyping = [edgeLength, edgeHeading].includes(document.activeElement);
       selectSurveyEdge(recorded);
       if (wasTyping) edgeLength.focus({ preventScroll: true });
@@ -355,10 +378,22 @@
     refreshMeasurements();
     edgeLength.focus();
   };
-  viewport.canvas.addEventListener('click', event => {
-    if (!mobile.matches || $('edge-survey').hidden) return;
-    const index = viewport.findOutlineEdge(event.clientX, event.clientY);
-    if (index !== undefined) selectSurveyEdge(index);
+  viewport.canvas.addEventListener('survey-pick', ({ detail: { clientX, clientY } }) => {
+    if (!$('stair-panel').hidden || !$('opening-panel').hidden) return;
+    if (viewport.mode === 'points') {
+      const index = viewport.findPointWall(clientX, clientY);
+      if (index !== undefined) pointTool.selectSegment(index);
+      return;
+    }
+    const index = viewport.findOutlineEdge(clientX, clientY);
+    if (index === undefined) return;
+    selectSurveyEdge(index);
+    if (mobile.matches) {
+      $('survey-edge-status').textContent = 'Đã chọn cạnh ' + (index + 1);
+      $('edge-survey').scrollIntoView({ block: 'nearest' });
+    } else {
+      outlineLengthInput(index)?.focus();
+    }
   });
   mobile.addEventListener('change', () => {
     if (mobile.matches && room().shape === 'polygon' && viewport.mode === '3d' && $('stair-panel').hidden) switchView('plan');
@@ -372,7 +407,8 @@
     $('view-3d').setAttribute('aria-pressed', String(!topDown));
     $('cut-control').hidden = mode !== '3d';
     $('room-stats').hidden = points;
-    $('view-hint').textContent = topDown ? 'Hình chiếu bằng · mm' : 'Kéo để xoay · Cuộn để thu phóng';
+    const pickHint = points ? 'Chạm đoạn đo' : 'Chạm cạnh để sửa số đo';
+    $('view-hint').textContent = topDown ? pickHint : pickHint + ' · Kéo để xoay';
     const toggle = $('point-view-toggle');
     toggle.hidden = !points;
     toggle.textContent = pointPlan ? 'Góc 3D' : 'Nhìn từ trên';

@@ -240,9 +240,9 @@ function createSurveyWindowTool({ $, room, viewport, fmt, switchPointView, onDra
     switchPointView(false);
     viewport.canvas.scrollIntoView({ block: 'nearest' });
   };
-  viewport.canvas.addEventListener('click', event => {
-    if (panel.hidden || !viewport.pointPlan) return;
-    const index = viewport.findPointWall(event.clientX, event.clientY);
+  viewport.canvas.addEventListener('survey-pick', ({ detail: { clientX, clientY } }) => {
+    if (panel.hidden) return;
+    const index = viewport.findPointWall(clientX, clientY);
     if (index === undefined) return;
     chooseWall(index);
     input('offset').focus({ preventScroll: true });
